@@ -103,9 +103,16 @@ export function toStoredResult(plan, { commit, llm, llmError, usage = {}, prUrl,
 }
 
 // Merge check verdict: pure, so it can be tested. Never merges anything; it can only say no.
-export function mergeVerdict(stored, currentCommit) {
+export function mergeVerdict(stored, currentCommit, trigger = 'on-merge') {
   if (!stored || !currentCommit || stored.commit !== currentCommit) {
-    return { success: false, message: 'First Responder has not reviewed the latest commit yet. Wait a minute and try again.' };
+    // On a push the review is usually still running; the check runs again when someone merges.
+    return {
+      success: false,
+      message:
+        trigger === 'on-code-pushed'
+          ? 'First Responder is still reviewing this commit. The check runs again when you merge or a reviewer approves.'
+          : 'First Responder has not finished reviewing the latest commit. Wait a minute and try again.',
+    };
   }
   if (stored.injectionSources?.length) {
     return { success: false, message: `Possible prompt injection in ${stored.injectionSources.join(', ')}. A human should check it before merging.` };

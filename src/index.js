@@ -42,7 +42,16 @@ export async function mergeCheck(event) {
   const prId = event.pullrequest?.id;
   try {
     const pr = await getPullRequest(workspaceId, repoId, prId);
-    const verdict = mergeVerdict(await getReview(repoId, prId), pr.source?.commit?.hash);
+    const commit = pr.source?.commit?.hash;
+    // On a push this check starts seconds after the push, while the review (~10 s) is still
+    // running. Wait for it briefly so the PR shows the real verdict, not a stale "reviewing".
+    let stored = await getReview(repoId, prId);
+    const deadline = Date.now() + 18000;
+    while ((!stored || stored.commit !== commit) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 2000));
+      stored = await getReview(repoId, prId);
+    }
+    const verdict = mergeVerdict(stored, commit, event.trigger?.type);
     console.log(`Merge check pr=${prId} (${event.trigger?.type}):`, JSON.stringify(verdict));
     return verdict;
   } catch (e) {

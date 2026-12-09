@@ -26,6 +26,8 @@ modules:
       name: First Responder risk check
       description: Fails while the latest commit is unreviewed, rated high risk, or contains a possible prompt injection.
       triggers:
+        - on-code-pushed
+        - on-reviewer-status-changed
         - on-merge
   function:
     - key: onPullRequest
