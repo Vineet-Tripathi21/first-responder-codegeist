@@ -1,6 +1,6 @@
 {
-  "name": "fr-hello",
-  "version": "0.1.0",
+  "name": "first-responder-bitbucket",
+  "version": "1.0.0",
   "private": true,
   "description": "First Responder for Bitbucket: safe first-pass PR review on Forge",
   "main": "src/index.js",

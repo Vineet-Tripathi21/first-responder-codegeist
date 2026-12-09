@@ -5,6 +5,7 @@ import { getPullRequest } from './bitbucket.js';
 import { getReview, getSettings, saveSettings, aiReviewsToday } from './store.js';
 import { mergeVerdict } from './review.js';
 import { BLOCK_ON } from './settings.js';
+import { MODELS } from './llm.js';
 
 const queue = new Queue({ key: 'fr-review-queue' });
 
@@ -112,7 +113,7 @@ const fromSettingsPage = (context) => {
 resolver.define('getSettings', async ({ context }) => {
   if (!fromSettingsPage(context)) return { error: 'Not allowed here.' };
   const [settings, usedToday] = await Promise.all([getSettings(), aiReviewsToday()]);
-  return { settings, usedToday, blockOptions: BLOCK_ON };
+  return { settings, usedToday, blockOptions: BLOCK_ON, modelOptions: MODELS };
 });
 
 resolver.define('saveSettings', async ({ payload, context }) => {

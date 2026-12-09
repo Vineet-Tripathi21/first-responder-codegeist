@@ -3,6 +3,7 @@
 // and the app's scopes (read/write pull request, read repository) would not allow repo writes.
 import api, { route } from '@forge/api';
 
+export const MAX_DIFF_CHARS = 2_000_000;
 const JSON_HEADERS = { 'Content-Type': 'application/json', Accept: 'application/json' };
 
 async function bb(path, options = {}) {
@@ -21,7 +22,9 @@ export async function getPullRequest(ws, repo, id) {
 
 export async function getDiff(ws, repo, id) {
   const res = await bb(route`/2.0/repositories/${ws}/${repo}/pullrequests/${id}/diff`, { headers: { Accept: 'text/plain' } });
-  return res.text();
+  const text = await res.text();
+  // Very large diffs are cut so a review stays within Forge's memory and time limits.
+  return text.length > MAX_DIFF_CHARS ? { text: text.slice(0, MAX_DIFF_CHARS), cut: true } : { text, cut: false };
 }
 
 // Our own comments on this PR (Forge app users have type "app_user"), up to 3 pages.

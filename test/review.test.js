@@ -236,3 +236,15 @@ test('ignored paths are left out of the review', () => {
   assert.ok(plan.findings.every((f) => !f.path.startsWith('docs/') && !f.path.startsWith('tests/')));
   assert.ok(plan.summary.includes('2 file(s) skipped'));
 });
+
+test('model setting and large-diff notes', async () => {
+  const { normalizeSettings } = await import('../src/settings.js');
+  assert.equal(normalizeSettings({ aiModel: 'gpt-x' }).aiModel, 'claude-haiku-5-5');
+  assert.equal(normalizeSettings({ aiModel: 'claude-sonnet-5-5' }).aiModel, 'claude-sonnet-5-5');
+  const llm = { summary: 's', risk: 'low', riskReasons: [], comments: [] };
+  const part = planReview({ title: 't', description: '', diffText: DIFF, commit: 'c', llm, model: 'claude-sonnet-5-5', aiSawPart: true });
+  assert.ok(part.summary.includes('the AI saw the first part'));
+  assert.ok(part.summary.includes('(claude-sonnet-5-5)'));
+  const cut = planReview({ title: 't', description: '', diffText: DIFF, commit: 'c', llm, diffCut: true });
+  assert.ok(cut.summary.includes('only its first part was reviewed'));
+});

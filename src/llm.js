@@ -3,6 +3,10 @@
 // It cannot call tools or act; whatever it says is filtered before anything is posted.
 import { wrapUntrusted } from './injection.js';
 
+export const MODELS = {
+  'claude-haiku-5-5': 'Claude Haiku 5.5: fast and cheapest (default)',
+  'claude-sonnet-5-5': 'Claude Sonnet 5.5: deeper review, about 4x the cost',
+};
 export const MODEL = 'claude-haiku-5-5';
 export const MAX_OUTPUT_TOKENS = 2000;
 

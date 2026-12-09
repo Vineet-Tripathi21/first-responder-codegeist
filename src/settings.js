@@ -6,9 +6,12 @@ export const BLOCK_ON = {
   medium: 'Medium risk or higher, or possible prompt injection',
 };
 
+export const AI_MODELS = ['claude-haiku-5-5', 'claude-sonnet-5-5'];
+
 export const DEFAULT_SETTINGS = {
   paused: false,
   aiEnabled: true,
+  aiModel: 'claude-haiku-5-5',
   dailyAiReviews: 100,
   blockOn: 'high',
   ignorePaths: [],
@@ -27,6 +30,7 @@ export function normalizeSettings(input = {}) {
   return {
     paused: Boolean(s.paused),
     aiEnabled: s.aiEnabled === undefined ? DEFAULT_SETTINGS.aiEnabled : Boolean(s.aiEnabled),
+    aiModel: AI_MODELS.includes(s.aiModel) ? s.aiModel : DEFAULT_SETTINGS.aiModel,
     dailyAiReviews: Number.isInteger(daily) ? Math.min(Math.max(daily, 0), 1000) : DEFAULT_SETTINGS.dailyAiReviews,
     blockOn: Object.hasOwn(BLOCK_ON, s.blockOn) ? s.blockOn : DEFAULT_SETTINGS.blockOn,
     ignorePaths: [...new Set(ignores)],

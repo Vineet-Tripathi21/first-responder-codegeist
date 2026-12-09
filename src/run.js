@@ -2,7 +2,7 @@
 import { chat } from '@forge/llm';
 import { summarize } from './diffparse.js';
 import { assess } from './risk.js';
-import { MODEL, MAX_OUTPUT_TOKENS, REVIEW_SYSTEM, buildUserPrompt, extractJson, textOf, validateReview } from './llm.js';
+import { MAX_OUTPUT_TOKENS, REVIEW_SYSTEM, buildUserPrompt, extractJson, textOf, validateReview } from './llm.js';
 import { planReview, maskForModel, reviewableFiles, toStoredResult, SUMMARY_HEADING, AI_BUDGET_REACHED, AI_DISABLED } from './review.js';
 import { saveReview, takeAiBudget, getSettings } from './store.js';
 import * as bitbucket from './bitbucket.js';
@@ -15,12 +15,12 @@ function addUsage(a, b = {}) {
 }
 
 // One model call, plus one repair attempt if the reply is not valid JSON.
-async function reviewWithLlm(input) {
+async function reviewWithLlm(input, model) {
   const messages = [
     { role: 'system', content: REVIEW_SYSTEM },
     { role: 'user', content: buildUserPrompt(input) },
   ];
-  const first = await chat({ model: MODEL, max_completion_tokens: MAX_OUTPUT_TOKENS, messages });
+  const first = await chat({ model, max_completion_tokens: MAX_OUTPUT_TOKENS, messages });
   let usage = addUsage({}, first?.usage);
   const text = textOf(first);
   try {
@@ -28,7 +28,7 @@ async function reviewWithLlm(input) {
   } catch (e) {
     console.warn(`Model JSON invalid (finish_reason=${first?.choices?.[0]?.finish_reason}): ${e.message}`);
     const retry = await chat({
-      model: MODEL,
+      model,
       max_completion_tokens: MAX_OUTPUT_TOKENS,
       messages: [
         ...messages,
@@ -63,7 +63,8 @@ export async function runReview({ workspaceId, repoId, prId, force = false }) {
 
   const title = pr.title ?? '';
   const description = pr.description ?? pr.summary?.raw ?? '';
-  const diffText = await bitbucket.getDiff(workspaceId, repoId, prId);
+  const { text: diffText, cut: diffCut } = await bitbucket.getDiff(workspaceId, repoId, prId);
+  let aiSawPart = false;
   const { files } = reviewableFiles(diffText, settings.ignorePaths);
 
   let llm = null;
@@ -76,12 +77,12 @@ export async function runReview({ workspaceId, repoId, prId, force = false }) {
   } else if (files.length) {
     try {
       const safe = maskForModel(title, description, files);
-      const out = await reviewWithLlm({
-        title: safe.title,
-        description: safe.description,
-        diffSummary: summarize(safe.files).text,
-        ruleFindings: assess(files),
-      });
+      const view = summarize(safe.files);
+      aiSawPart = view.truncated;
+      const out = await reviewWithLlm(
+        { title: safe.title, description: safe.description, diffSummary: view.text, ruleFindings: assess(files) },
+        settings.aiModel,
+      );
       llm = out.review;
       usage = out.usage;
     } catch (e) {
@@ -90,7 +91,7 @@ export async function runReview({ workspaceId, repoId, prId, force = false }) {
     }
   }
 
-  const plan = planReview({ title, description, diffText, commit, llm, llmError, existingInline: own.map(inlineOf).filter(Boolean), ignore: settings.ignorePaths });
+  const plan = planReview({ title, description, diffText, commit, llm, llmError, existingInline: own.map(inlineOf).filter(Boolean), ignore: settings.ignorePaths, model: settings.aiModel, aiSawPart, diffCut });
 
   let posted = 0;
   for (const c of plan.inline) {
@@ -105,7 +106,7 @@ export async function runReview({ workspaceId, repoId, prId, force = false }) {
   if (summaryComment) await bitbucket.updateComment(workspaceId, repoId, prId, summaryComment.id, plan.summary);
   else await bitbucket.postComment(workspaceId, repoId, prId, plan.summary);
 
-  const stored = toStoredResult(plan, { commit, llm, llmError, usage, prUrl: pr.links?.html?.href });
+  const stored = toStoredResult(plan, { commit, llm, llmError, usage, prUrl: pr.links?.html?.href, model: settings.aiModel });
   await saveReview(repoId, prId, stored);
 
   return { risk: plan.risk, inline: posted, injections: plan.injections.length, findings: plan.findings.length, usage, llmError };

@@ -83,7 +83,7 @@ export function describeLlmError(err) {
 }
 
 // The compact result kept in storage for the PR card and the merge check.
-export function toStoredResult(plan, { commit, llm, llmError, usage = {}, prUrl, now = new Date() }) {
+export function toStoredResult(plan, { commit, llm, llmError, usage = {}, prUrl, model = MODEL, now = new Date() }) {
   const reasons = [
     ...plan.findings
       .filter((f) => f.level !== 'low')
@@ -98,7 +98,7 @@ export function toStoredResult(plan, { commit, llm, llmError, usage = {}, prUrl,
     injectionSources: [...new Set(plan.injections.map((h) => h.source))].slice(0, 6),
     lineComments: plan.inline.length,
     ai: llm ? 'ok' : llmError ? describeLlmError(llmError) : 'not needed',
-    model: MODEL,
+    model,
     tokens: (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0),
     reviewedAt: now.toISOString(),
     prUrl: prUrl ?? '',
@@ -138,7 +138,7 @@ export function reviewableFiles(diffText, ignore = []) {
   return { files, skipped: all.length - files.length };
 }
 
-export function planReview({ title, description, diffText, commit, llm, llmError, existingInline = [], ignore = [] }) {
+export function planReview({ title, description, diffText, commit, llm, llmError, existingInline = [], ignore = [], model = MODEL, aiSawPart = false, diffCut = false }) {
   const { files, skipped } = reviewableFiles(diffText, ignore);
   const findings = assess(files);
   const injections = scanInjections(title, description, files);
@@ -200,11 +200,13 @@ export function planReview({ title, description, diffText, commit, llm, llmError
   const lows = findings.filter((f) => f.level === 'low').length;
   if (inline.length) lines.push(`**Line comments:** ${inline.length} posted on the diff.`);
   else lines.push('**Line comments:** none needed.');
+  if (diffCut) lines.push('_This diff is very large; only its first part was reviewed._');
+  else if (llm && aiSawPart) lines.push('_Large diff: the AI saw the first part of it. Rule checks covered every file._');
   if (skipped) lines.push(`_${skipped} file(s) skipped by the workspace's ignored paths._`);
   if (lows) lines.push(`_${lows} minor note(s) (for example TODOs) not posted as line comments._`);
   lines.push('');
   lines.push('---');
-  lines.push(`_First Responder only comments. It cannot merge, approve, decline or push, by design. AI: Forge LLMs (${MODEL}). Reviewed commit \`${(commit || '').slice(0, 12)}\`._`);
+  lines.push(`_First Responder only comments. It cannot merge, approve, decline or push, by design. AI: Forge LLMs (${model}). Reviewed commit \`${(commit || '').slice(0, 12)}\`._`);
 
   return { risk, findings, injections, inline, summary: redact(lines.join('\n')) };
 }

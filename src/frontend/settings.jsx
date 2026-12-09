@@ -22,6 +22,7 @@ function App() {
   const [form, setForm] = useState(null);
   const [usedToday, setUsedToday] = useState(0);
   const [blockOptions, setBlockOptions] = useState({});
+  const [modelOptions, setModelOptions] = useState({});
   const [status, setStatus] = useState('idle'); // idle | saving | saved | error
 
   useEffect(() => {
@@ -31,6 +32,7 @@ function App() {
         setForm({ ...res.settings, ignoreText: res.settings.ignorePaths.join('\n') });
         setUsedToday(res.usedToday);
         setBlockOptions(res.blockOptions);
+        setModelOptions(res.modelOptions ?? {});
       })
       .catch(() => setError('Could not load the settings.'))
       .finally(() => setLoading(false));
@@ -57,6 +59,7 @@ function App() {
   if (error) return <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage>;
 
   const options = Object.entries(blockOptions).map(([value, label]) => ({ value, label }));
+  const models = Object.entries(modelOptions).map(([value, label]) => ({ value, label }));
 
   return (
     <Stack space="space.300">
@@ -109,6 +112,13 @@ function App() {
           <Toggle id="aiEnabled" isChecked={form.aiEnabled} onChange={() => set({ aiEnabled: !form.aiEnabled })} />
           <Label labelFor="aiEnabled">Use AI review (Forge LLMs). Rule checks always run.</Label>
         </Inline>
+        <Label labelFor="aiModel">Model</Label>
+        <Select
+          inputId="aiModel"
+          options={models}
+          value={models.find((o) => o.value === form.aiModel)}
+          onChange={(o) => set({ aiModel: o.value })}
+        />
         <Label labelFor="daily">AI reviews per day</Label>
         <Textfield
           id="daily"
