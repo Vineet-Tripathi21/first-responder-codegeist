@@ -5,6 +5,7 @@ import { assess, maxLevel } from './risk.js';
 import { scan } from './injection.js';
 import { redact } from './redact.js';
 import { MODEL } from './llm.js';
+import { isIgnored, normalizeSettings } from './settings.js';
 
 export const SUMMARY_HEADING = '## 🚑 First Responder: first-pass review';
 const MAX_INLINE = 8;
@@ -67,9 +68,11 @@ export function maskForModel(title, description, files) {
 }
 
 export const AI_BUDGET_REACHED = 'BUDGET: daily AI review limit reached';
+export const AI_DISABLED = 'SETTINGS: AI review turned off';
 
 export function describeLlmError(err) {
   const e = String(err ?? '');
+  if (e === AI_DISABLED) return 'AI review is turned off in the workspace settings.';
   if (e === AI_BUDGET_REACHED) {
     return "Today's AI review limit for this workspace is used up, so the AI review was skipped.";
   }
@@ -103,7 +106,9 @@ export function toStoredResult(plan, { commit, llm, llmError, usage = {}, prUrl,
 }
 
 // Merge check verdict: pure, so it can be tested. Never merges anything; it can only say no.
-export function mergeVerdict(stored, currentCommit, trigger = 'on-merge') {
+export function mergeVerdict(stored, currentCommit, trigger = 'on-merge', settings = {}) {
+  const { paused, blockOn } = normalizeSettings(settings);
+  if (paused) return { success: true, message: 'First Responder is paused for this workspace, so this check is not enforced.' };
   if (!stored || !currentCommit || stored.commit !== currentCommit) {
     // On a push the review is usually still running; the check runs again when someone merges.
     return {
@@ -117,15 +122,24 @@ export function mergeVerdict(stored, currentCommit, trigger = 'on-merge') {
   if (stored.injectionSources?.length) {
     return { success: false, message: `Possible prompt injection in ${stored.injectionSources.join(', ')}. A human should check it before merging.` };
   }
-  if (stored.risk === 'high') {
+  const blocksRisk = blockOn === 'medium' ? ['medium', 'high'] : blockOn === 'high' ? ['high'] : [];
+  if (blocksRisk.includes(stored.risk)) {
     const why = (stored.reasons ?? []).filter((r) => r.level === 'high').map((r) => r.text).slice(0, 2).join('; ');
-    return { success: false, message: `High risk: ${why || 'see the First Responder review'}.` };
+    const label = stored.risk === 'high' ? 'High risk' : 'Medium risk';
+    return { success: false, message: `${label}: ${why || 'see the First Responder review'}.` };
   }
   return { success: true, message: `First Responder rated this commit ${stored.risk} risk.` };
 }
 
-export function planReview({ title, description, diffText, commit, llm, llmError, existingInline = [] }) {
-  const files = parseDiff(diffText);
+// Files in the diff, minus those the workspace settings say to ignore.
+export function reviewableFiles(diffText, ignore = []) {
+  const all = parseDiff(diffText);
+  const files = all.filter((f) => !isIgnored(f.path, ignore));
+  return { files, skipped: all.length - files.length };
+}
+
+export function planReview({ title, description, diffText, commit, llm, llmError, existingInline = [], ignore = [] }) {
+  const { files, skipped } = reviewableFiles(diffText, ignore);
   const findings = assess(files);
   const injections = scanInjections(title, description, files);
   const addedLines = new Map(files.map((f) => [f.path, new Set(f.added.keys())]));
@@ -186,6 +200,7 @@ export function planReview({ title, description, diffText, commit, llm, llmError
   const lows = findings.filter((f) => f.level === 'low').length;
   if (inline.length) lines.push(`**Line comments:** ${inline.length} posted on the diff.`);
   else lines.push('**Line comments:** none needed.');
+  if (skipped) lines.push(`_${skipped} file(s) skipped by the workspace's ignored paths._`);
   if (lows) lines.push(`_${lows} minor note(s) (for example TODOs) not posted as line comments._`);
   lines.push('');
   lines.push('---');

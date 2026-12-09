@@ -207,3 +207,32 @@ test('stored result and merge verdict', () => {
 test('budget message is friendly', () => {
   assert.match(describeLlmError(AI_BUDGET_REACHED), /AI review limit/);
 });
+
+test('settings are normalized and ignore globs work', async () => {
+  const { normalizeSettings, isIgnored } = await import('../src/settings.js');
+  const s = normalizeSettings({ dailyAiReviews: '5000', blockOn: 'nope', ignorePaths: 'docs/**\n*.lock\n\n', aiEnabled: false });
+  assert.equal(s.dailyAiReviews, 1000);
+  assert.equal(s.blockOn, 'high');
+  assert.equal(s.aiEnabled, false);
+  assert.deepEqual(s.ignorePaths, ['docs/**', '*.lock']);
+  assert.ok(isIgnored('docs/a/b.md', s.ignorePaths));
+  assert.ok(isIgnored('web/yarn.lock', s.ignorePaths));
+  assert.ok(!isIgnored('src/docs.js', s.ignorePaths));
+  assert.equal(normalizeSettings().aiEnabled, true);
+});
+
+test('merge verdict follows pause and strictness settings', () => {
+  const stored = { commit: 'c1', risk: 'medium', reasons: [], injectionSources: [] };
+  assert.equal(mergeVerdict(null, 'c1', 'on-merge', { paused: true }).success, true);
+  assert.equal(mergeVerdict(stored, 'c1', 'on-merge', { blockOn: 'high' }).success, true);
+  assert.equal(mergeVerdict(stored, 'c1', 'on-merge', { blockOn: 'medium' }).success, false);
+  const high = { ...stored, risk: 'high' };
+  assert.equal(mergeVerdict(high, 'c1', 'on-merge', { blockOn: 'injection' }).success, true);
+  assert.equal(mergeVerdict({ ...stored, injectionSources: ['PR title'] }, 'c1', 'on-merge', { blockOn: 'injection' }).success, false);
+});
+
+test('ignored paths are left out of the review', () => {
+  const plan = planReview({ title: 't', description: '', diffText: DIFF, commit: 'c', llm: null, ignore: ['docs/**', 'tests/**'] });
+  assert.ok(plan.findings.every((f) => !f.path.startsWith('docs/') && !f.path.startsWith('tests/')));
+  assert.ok(plan.summary.includes('2 file(s) skipped'));
+});

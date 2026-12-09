@@ -2,8 +2,9 @@ import { Queue } from '@forge/events';
 import * as resolverPkg from '@forge/resolver';
 import { runReview } from './run.js';
 import { getPullRequest } from './bitbucket.js';
-import { getReview } from './store.js';
+import { getReview, getSettings, saveSettings, aiReviewsToday } from './store.js';
 import { mergeVerdict } from './review.js';
+import { BLOCK_ON } from './settings.js';
 
 const queue = new Queue({ key: 'fr-review-queue' });
 
@@ -16,6 +17,10 @@ export async function onPullRequest(event) {
   console.log(`${event.eventType}: workspace=${workspaceId} repo=${repoId} pr=${prId}`);
   if (!workspaceId || !repoId || !prId) {
     console.error('Missing ids in event payload');
+    return;
+  }
+  if ((await getSettings()).paused) {
+    console.log('Paused in workspace settings: no review queued');
     return;
   }
   const { jobId } = await queue.push({ body: { workspaceId, repoId, prId } });
@@ -41,6 +46,8 @@ export async function mergeCheck(event) {
   const repoId = event.repository?.uuid;
   const prId = event.pullrequest?.id;
   try {
+    const settings = await getSettings();
+    if (settings.paused) return mergeVerdict(null, null, event.trigger?.type, settings);
     const pr = await getPullRequest(workspaceId, repoId, prId);
     const commit = pr.source?.commit?.hash;
     // On a push this check starts seconds after the push, while the review (~10 s) is still
@@ -51,7 +58,7 @@ export async function mergeCheck(event) {
       await new Promise((r) => setTimeout(r, 2000));
       stored = await getReview(repoId, prId);
     }
-    const verdict = mergeVerdict(stored, commit, event.trigger?.type);
+    const verdict = mergeVerdict(stored, commit, event.trigger?.type, settings);
     console.log(`Merge check pr=${prId} (${event.trigger?.type}):`, JSON.stringify(verdict));
     return verdict;
   } catch (e) {
@@ -60,7 +67,7 @@ export async function mergeCheck(event) {
   }
 }
 
-// Backend for the pull request sidebar card.
+// Backend for the pull request sidebar card and the workspace settings page.
 // @forge/resolver is CommonJS; with "type": "module" the class can sit one or two "default"s deep.
 const Resolver = resolverPkg.default?.default ?? resolverPkg.default ?? resolverPkg;
 const resolver = new Resolver();
@@ -80,16 +87,39 @@ resolver.define('getReview', async ({ context }) => {
     console.error('Card context missing ids:', JSON.stringify(context?.extension ?? {}));
     return { error: 'Could not read this pull request from the page.' };
   }
-  return { review: await getReview(repoId, prId) };
+  const [review, settings] = await Promise.all([getReview(repoId, prId), getSettings()]);
+  return { review, paused: settings.paused };
 });
 
 resolver.define('rerun', async ({ context }) => {
   const { workspaceId, repoId, prId } = prContext(context);
+  if ((await getSettings()).paused) return { error: 'First Responder is paused in the workspace settings.' };
   if (!workspaceId || !repoId || !prId) return { error: 'Could not read this pull request from the page.' };
   const ws = String(workspaceId).startsWith('{') ? workspaceId : `{${workspaceId}}`;
   const { jobId } = await queue.push({ body: { workspaceId: ws, repoId, prId, force: true } });
   console.log(`Re-run requested from card: pr=${prId} job=${jobId}`);
   return { queued: true };
+});
+
+// Settings can only be read or changed from the settings page, which Bitbucket shows only to
+// workspace admins. Calls from any other module (such as the PR card) are refused.
+const fromSettingsPage = (context) => {
+  const ok = String(context?.moduleKey ?? '').endsWith('fr-settings') || context?.extension?.type === 'bitbucket:workspaceSettingsMenuPage';
+  if (!ok) console.warn('Settings call refused; context:', JSON.stringify({ moduleKey: context?.moduleKey, type: context?.extension?.type }));
+  return ok;
+};
+
+resolver.define('getSettings', async ({ context }) => {
+  if (!fromSettingsPage(context)) return { error: 'Not allowed here.' };
+  const [settings, usedToday] = await Promise.all([getSettings(), aiReviewsToday()]);
+  return { settings, usedToday, blockOptions: BLOCK_ON };
+});
+
+resolver.define('saveSettings', async ({ payload, context }) => {
+  if (!fromSettingsPage(context)) return { error: 'Not allowed here.' };
+  const settings = await saveSettings(payload?.settings);
+  console.log(`Settings saved by ${context?.accountId}:`, JSON.stringify(settings));
+  return { settings };
 });
 
 export const cardResolver = resolver.getDefinitions();

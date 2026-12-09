@@ -20,6 +20,13 @@ modules:
       render: native
       resolver:
         function: cardResolver
+  bitbucket:workspaceSettingsMenuPage:
+    - key: fr-settings
+      title: First Responder
+      resource: settings-page
+      render: native
+      resolver:
+        function: cardResolver
   bitbucket:mergeCheck:
     - key: fr-merge-check
       function: mergeCheck
@@ -42,6 +49,8 @@ modules:
 resources:
   - key: pr-card
     path: src/frontend/index.jsx
+  - key: settings-page
+    path: src/frontend/settings.jsx
 app:
   runtime:
     name: nodejs22.x

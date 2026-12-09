@@ -1,10 +1,10 @@
 // The I/O side of a review: Bitbucket reads/comments and the Forge LLMs call.
 import { chat } from '@forge/llm';
-import { parseDiff, summarize } from './diffparse.js';
+import { summarize } from './diffparse.js';
 import { assess } from './risk.js';
 import { MODEL, MAX_OUTPUT_TOKENS, REVIEW_SYSTEM, buildUserPrompt, extractJson, textOf, validateReview } from './llm.js';
-import { planReview, maskForModel, toStoredResult, SUMMARY_HEADING, AI_BUDGET_REACHED } from './review.js';
-import { saveReview, takeAiBudget } from './store.js';
+import { planReview, maskForModel, reviewableFiles, toStoredResult, SUMMARY_HEADING, AI_BUDGET_REACHED, AI_DISABLED } from './review.js';
+import { saveReview, takeAiBudget, getSettings } from './store.js';
 import * as bitbucket from './bitbucket.js';
 
 function addUsage(a, b = {}) {
@@ -49,6 +49,8 @@ function inlineOf(c) {
 }
 
 export async function runReview({ workspaceId, repoId, prId, force = false }) {
+  const settings = await getSettings();
+  if (settings.paused) return { skipped: 'paused in workspace settings' };
   const pr = await bitbucket.getPullRequest(workspaceId, repoId, prId);
   if (pr.state !== 'OPEN') return { skipped: `state ${pr.state}` };
   const commit = pr.source?.commit?.hash ?? '';
@@ -62,12 +64,14 @@ export async function runReview({ workspaceId, repoId, prId, force = false }) {
   const title = pr.title ?? '';
   const description = pr.description ?? pr.summary?.raw ?? '';
   const diffText = await bitbucket.getDiff(workspaceId, repoId, prId);
-  const files = parseDiff(diffText);
+  const { files } = reviewableFiles(diffText, settings.ignorePaths);
 
   let llm = null;
   let llmError = null;
   let usage = {};
-  if (files.length && !(await takeAiBudget())) {
+  if (files.length && !settings.aiEnabled) {
+    llmError = AI_DISABLED;
+  } else if (files.length && !(await takeAiBudget(settings.dailyAiReviews))) {
     llmError = AI_BUDGET_REACHED;
   } else if (files.length) {
     try {
@@ -86,7 +90,7 @@ export async function runReview({ workspaceId, repoId, prId, force = false }) {
     }
   }
 
-  const plan = planReview({ title, description, diffText, commit, llm, llmError, existingInline: own.map(inlineOf).filter(Boolean) });
+  const plan = planReview({ title, description, diffText, commit, llm, llmError, existingInline: own.map(inlineOf).filter(Boolean), ignore: settings.ignorePaths });
 
   let posted = 0;
   for (const c of plan.inline) {

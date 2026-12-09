@@ -56,6 +56,14 @@ function App() {
     </Inline>
   );
 
+  if (state.paused) {
+    return (
+      <SectionMessage appearance="warning" title="First Responder is paused">
+        <Text>A workspace admin paused reviews in the workspace settings.</Text>
+      </SectionMessage>
+    );
+  }
+
   if (!r) {
     return (
       <Stack space="space.150">
