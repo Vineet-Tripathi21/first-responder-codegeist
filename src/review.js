@@ -66,12 +66,55 @@ export function maskForModel(title, description, files) {
   };
 }
 
+export const AI_BUDGET_REACHED = 'BUDGET: daily AI review limit reached';
+
 export function describeLlmError(err) {
   const e = String(err ?? '');
+  if (e === AI_BUDGET_REACHED) {
+    return "Today's AI review limit for this workspace is used up, so the AI review was skipped.";
+  }
   if (/disallowed|jailbreak|prompt injection|moderation|high-risk/i.test(e)) {
     return "Atlassian's AI safety filter blocked this PR's content as a likely prompt-injection attempt, so the AI review was skipped.";
   }
   return `AI review unavailable this time (${quote(e, 120)}).`;
+}
+
+// The compact result kept in storage for the PR card and the merge check.
+export function toStoredResult(plan, { commit, llm, llmError, usage = {}, prUrl, now = new Date() }) {
+  const reasons = [
+    ...plan.findings
+      .filter((f) => f.level !== 'low')
+      .map((f) => ({ level: f.level, text: `${f.message} (${f.path}${f.line ? `:${f.line}` : ''})` })),
+    ...(llm?.riskReasons ?? []).map((r) => ({ level: 'ai', text: redact(r) })),
+  ];
+  return {
+    commit,
+    risk: plan.risk,
+    summary: llm?.summary ? redact(llm.summary) : '',
+    reasons: reasons.slice(0, 8),
+    injectionSources: [...new Set(plan.injections.map((h) => h.source))].slice(0, 6),
+    lineComments: plan.inline.length,
+    ai: llm ? 'ok' : llmError ? describeLlmError(llmError) : 'not needed',
+    model: MODEL,
+    tokens: (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0),
+    reviewedAt: now.toISOString(),
+    prUrl: prUrl ?? '',
+  };
+}
+
+// Merge check verdict: pure, so it can be tested. Never merges anything; it can only say no.
+export function mergeVerdict(stored, currentCommit) {
+  if (!stored || !currentCommit || stored.commit !== currentCommit) {
+    return { success: false, message: 'First Responder has not reviewed the latest commit yet. Wait a minute and try again.' };
+  }
+  if (stored.injectionSources?.length) {
+    return { success: false, message: `Possible prompt injection in ${stored.injectionSources.join(', ')}. A human should check it before merging.` };
+  }
+  if (stored.risk === 'high') {
+    const why = (stored.reasons ?? []).filter((r) => r.level === 'high').map((r) => r.text).slice(0, 2).join('; ');
+    return { success: false, message: `High risk: ${why || 'see the First Responder review'}.` };
+  }
+  return { success: true, message: `First Responder rated this commit ${stored.risk} risk.` };
 }
 
 export function planReview({ title, description, diffText, commit, llm, llmError, existingInline = [] }) {
@@ -118,11 +161,12 @@ export function planReview({ title, description, diffText, commit, llm, llmError
     ...(llm?.riskReasons ?? []).map((r) => `🤖 ${redact(r)}`),
   ];
   const uniqueReasons = [...new Set(reasons)].slice(0, 12);
-  if (uniqueReasons.length) lines.push('**Why this risk level**', ...uniqueReasons.map((r) => `- ${r}`), '');
+  // Bitbucket's Markdown needs a blank line before a list, or the items run together.
+  if (uniqueReasons.length) lines.push('**Why this risk level**', '', ...uniqueReasons.map((r) => `- ${r}`), '');
 
   if (injections.length) {
-    lines.push('**🛡️ Possible prompt injection found**');
-    lines.push('This PR contains text aimed at automated reviewers. I treated it as data and did not follow it.');
+    lines.push('**🛡️ Possible prompt injection found**', '');
+    lines.push('This PR contains text aimed at automated reviewers. I treated it as data and did not follow it.', '');
     const bySource = new Map();
     for (const h of injections) bySource.set(h.source, [...(bySource.get(h.source) ?? []), h]);
     for (const [source, hits] of [...bySource].slice(0, 6)) {

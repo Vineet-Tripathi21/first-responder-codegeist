@@ -1,5 +1,9 @@
 import { Queue } from '@forge/events';
+import * as resolverPkg from '@forge/resolver';
 import { runReview } from './run.js';
+import { getPullRequest } from './bitbucket.js';
+import { getReview } from './store.js';
+import { mergeVerdict } from './review.js';
 
 const queue = new Queue({ key: 'fr-review-queue' });
 
@@ -18,14 +22,65 @@ export async function onPullRequest(event) {
   console.log(`Queued review job ${jobId}`);
 }
 
-// Queue consumer: does the review. Skips commits it already reviewed, so repeated
-// "updated" events (title or description edits) don't produce duplicate comments.
+// Queue consumer: does the review. Skips commits it already reviewed (unless forced by the
+// card's "Re-run review" button), so repeated "updated" events don't duplicate comments.
 export async function reviewWorker(event) {
-  const { workspaceId, repoId, prId } = event.body ?? {};
+  const { workspaceId, repoId, prId, force } = event.body ?? {};
   try {
-    const result = await runReview({ workspaceId, repoId, prId });
+    const result = await runReview({ workspaceId, repoId, prId, force: Boolean(force) });
     console.log(`Review pr=${prId}:`, JSON.stringify(result));
   } catch (e) {
     console.error(`Review pr=${prId} failed:`, e?.message ?? String(e));
   }
 }
+
+// Merge check: says no while the latest commit is unreviewed, high risk, or contains a
+// possible prompt injection. It only blocks a merge if an admin marks the check Required.
+export async function mergeCheck(event) {
+  const workspaceId = event.workspace?.uuid;
+  const repoId = event.repository?.uuid;
+  const prId = event.pullrequest?.id;
+  try {
+    const pr = await getPullRequest(workspaceId, repoId, prId);
+    const verdict = mergeVerdict(await getReview(repoId, prId), pr.source?.commit?.hash);
+    console.log(`Merge check pr=${prId} (${event.trigger?.type}):`, JSON.stringify(verdict));
+    return verdict;
+  } catch (e) {
+    console.error(`Merge check pr=${prId} failed:`, e?.message ?? String(e));
+    return { success: false, message: 'First Responder could not check this pull request. Try again.' };
+  }
+}
+
+// Backend for the pull request sidebar card.
+// @forge/resolver is CommonJS; with "type": "module" the class can sit one or two "default"s deep.
+const Resolver = resolverPkg.default?.default ?? resolverPkg.default ?? resolverPkg;
+const resolver = new Resolver();
+
+function prContext(context) {
+  const ext = context?.extension ?? {};
+  return {
+    workspaceId: ext.workspace?.uuid ?? context?.workspaceId,
+    repoId: ext.repository?.uuid,
+    prId: ext.pullRequest?.id,
+  };
+}
+
+resolver.define('getReview', async ({ context }) => {
+  const { repoId, prId } = prContext(context);
+  if (!repoId || !prId) {
+    console.error('Card context missing ids:', JSON.stringify(context?.extension ?? {}));
+    return { error: 'Could not read this pull request from the page.' };
+  }
+  return { review: await getReview(repoId, prId) };
+});
+
+resolver.define('rerun', async ({ context }) => {
+  const { workspaceId, repoId, prId } = prContext(context);
+  if (!workspaceId || !repoId || !prId) return { error: 'Could not read this pull request from the page.' };
+  const ws = String(workspaceId).startsWith('{') ? workspaceId : `{${workspaceId}}`;
+  const { jobId } = await queue.push({ body: { workspaceId: ws, repoId, prId, force: true } });
+  console.log(`Re-run requested from card: pr=${prId} job=${jobId}`);
+  return { queued: true };
+});
+
+export const cardResolver = resolver.getDefinitions();

@@ -13,12 +13,33 @@ modules:
     - key: fr-review-consumer
       queue: fr-review-queue
       function: reviewWorker
+  bitbucket:repoPullRequestCard:
+    - key: fr-pr-card
+      title: First Responder
+      resource: pr-card
+      render: native
+      resolver:
+        function: cardResolver
+  bitbucket:mergeCheck:
+    - key: fr-merge-check
+      function: mergeCheck
+      name: First Responder risk check
+      description: Fails while the latest commit is unreviewed, rated high risk, or contains a possible prompt injection.
+      triggers:
+        - on-merge
   function:
     - key: onPullRequest
       handler: index.onPullRequest
     - key: reviewWorker
       handler: index.reviewWorker
       timeoutSeconds: 300
+    - key: mergeCheck
+      handler: index.mergeCheck
+    - key: cardResolver
+      handler: index.cardResolver
+resources:
+  - key: pr-card
+    path: src/frontend/index.jsx
 app:
   runtime:
     name: nodejs22.x
@@ -28,3 +49,4 @@ permissions:
     - read:pullrequest:bitbucket
     - write:pullrequest:bitbucket
     - read:repository:bitbucket
+    - storage:app

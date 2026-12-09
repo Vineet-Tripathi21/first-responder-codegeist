@@ -3,7 +3,8 @@ import { chat } from '@forge/llm';
 import { parseDiff, summarize } from './diffparse.js';
 import { assess } from './risk.js';
 import { MODEL, MAX_OUTPUT_TOKENS, REVIEW_SYSTEM, buildUserPrompt, extractJson, textOf, validateReview } from './llm.js';
-import { planReview, maskForModel, SUMMARY_HEADING } from './review.js';
+import { planReview, maskForModel, toStoredResult, SUMMARY_HEADING, AI_BUDGET_REACHED } from './review.js';
+import { saveReview, takeAiBudget } from './store.js';
 import * as bitbucket from './bitbucket.js';
 
 function addUsage(a, b = {}) {
@@ -47,14 +48,14 @@ function inlineOf(c) {
   return c.inline?.path && c.inline?.to ? { id: c.id, path: c.inline.path, line: c.inline.to, body: c.content?.raw ?? '' } : null;
 }
 
-export async function runReview({ workspaceId, repoId, prId }) {
+export async function runReview({ workspaceId, repoId, prId, force = false }) {
   const pr = await bitbucket.getPullRequest(workspaceId, repoId, prId);
   if (pr.state !== 'OPEN') return { skipped: `state ${pr.state}` };
   const commit = pr.source?.commit?.hash ?? '';
 
   const own = await bitbucket.listOwnComments(workspaceId, repoId, prId);
   const summaryComment = own.find((c) => (c.content?.raw ?? '').startsWith(SUMMARY_HEADING));
-  if (commit && summaryComment?.content?.raw?.includes(`Reviewed commit \`${commit.slice(0, 12)}\``)) {
+  if (!force && commit && summaryComment?.content?.raw?.includes(`Reviewed commit \`${commit.slice(0, 12)}\``)) {
     return { skipped: 'commit already reviewed' };
   }
 
@@ -66,7 +67,9 @@ export async function runReview({ workspaceId, repoId, prId }) {
   let llm = null;
   let llmError = null;
   let usage = {};
-  if (files.length) {
+  if (files.length && !(await takeAiBudget())) {
+    llmError = AI_BUDGET_REACHED;
+  } else if (files.length) {
     try {
       const safe = maskForModel(title, description, files);
       const out = await reviewWithLlm({
@@ -97,6 +100,9 @@ export async function runReview({ workspaceId, repoId, prId }) {
   }
   if (summaryComment) await bitbucket.updateComment(workspaceId, repoId, prId, summaryComment.id, plan.summary);
   else await bitbucket.postComment(workspaceId, repoId, prId, plan.summary);
+
+  const stored = toStoredResult(plan, { commit, llm, llmError, usage, prUrl: pr.links?.html?.href });
+  await saveReview(repoId, prId, stored);
 
   return { risk: plan.risk, inline: posted, injections: plan.injections.length, findings: plan.findings.length, usage, llmError };
 }
