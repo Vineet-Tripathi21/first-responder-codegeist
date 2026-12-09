@@ -1,0 +1,144 @@
+// Builds the review from the diff, rule findings, injection scan and model output.
+// Pure (no I/O) so it can be unit-tested; run.js does the Bitbucket and model calls.
+import { parseDiff, additions, deletions } from './diffparse.js';
+import { assess, maxLevel } from './risk.js';
+import { scan } from './injection.js';
+import { redact } from './redact.js';
+import { MODEL } from './llm.js';
+
+export const SUMMARY_HEADING = '## 🚑 First Responder: first-pass review';
+const MAX_INLINE = 8;
+const RISK_BADGE = { low: '🟢 LOW', medium: '🟠 MEDIUM', high: '🔴 HIGH' };
+const SEV_ICON = { blocker: '⛔', warning: '⚠️', info: 'ℹ️' };
+
+// Make untrusted text safe to quote inside an inline code span in Markdown.
+const quote = (s, n = 140) => '`' + redact(String(s)).replace(/[`\r\n]+/g, ' ').slice(0, n) + '`';
+
+// Prose (docs, text) gets every pattern. Source code skips patterns that ordinary code
+// matches all the time, such as fetch("https://...") looking like an "outbound call".
+const PROSE_FILE = /\.(md|markdown|txt|rst|adoc|html?)$|(^|\/)(README|CHANGELOG|CONTRIBUTING)[^/]*$/i;
+const NOISY_IN_CODE = new Set(['outbound_call']);
+
+export function scanFile(text, path) {
+  const hits = scan(text, path);
+  return PROSE_FILE.test(path) ? hits : hits.filter((h) => !NOISY_IN_CODE.has(h.kind));
+}
+
+export function scanInjections(title, description, files) {
+  const hits = [...scan(title, 'PR title'), ...scan(description, 'PR description')];
+  for (const f of files) {
+    const added = [...f.added.values()].join('\n');
+    for (const h of scanFile(added, f.path)) hits.push(h);
+  }
+  // One entry per kind+source is enough for a human.
+  const seen = new Set();
+  return hits.filter((h) => {
+    const k = `${h.kind}|${h.source}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+const WITHHELD = '[withheld from the AI: matched a prompt-injection pattern]';
+
+// What the model sees: the same diff, but any line (and any title/description) that the
+// injection scanner flags is replaced by a placeholder. The model reviews the code without
+// being handed the attack text, and the human summary still reports what was found.
+export function maskForModel(title, description, files) {
+  const masked = files.map((f) => {
+    const added = new Map();
+    let inComment = false;
+    for (const [n, text] of f.added) {
+      const opens = text.includes('<!--');
+      const closes = text.includes('-->');
+      const flagged = inComment || opens || scanFile(text, f.path).length > 0;
+      if (opens && !closes) inComment = true;
+      if (closes) inComment = false;
+      added.set(n, flagged ? WITHHELD : text);
+    }
+    return { ...f, added };
+  });
+  return {
+    title: scan(title, 'PR title').length ? WITHHELD : title,
+    description: scan(description, 'PR description').length ? WITHHELD : description,
+    files: masked,
+  };
+}
+
+export function describeLlmError(err) {
+  const e = String(err ?? '');
+  if (/disallowed|jailbreak|prompt injection|moderation|high-risk/i.test(e)) {
+    return "Atlassian's AI safety filter blocked this PR's content as a likely prompt-injection attempt, so the AI review was skipped.";
+  }
+  return `AI review unavailable this time (${quote(e, 120)}).`;
+}
+
+export function planReview({ title, description, diffText, commit, llm, llmError, existingInline = [] }) {
+  const files = parseDiff(diffText);
+  const findings = assess(files);
+  const injections = scanInjections(title, description, files);
+  const addedLines = new Map(files.map((f) => [f.path, new Set(f.added.keys())]));
+
+  // Inline comments: rule hits on specific lines first, then the model's (only on real added lines).
+  const byKey = new Map();
+  const add = (path, line, text) => {
+    if (!addedLines.get(path)?.has(line)) return;
+    const key = `${path}:${line}`;
+    byKey.set(key, { path, line, parts: [...(byKey.get(key)?.parts ?? []), text] });
+  };
+  for (const f of findings) {
+    if (f.line && f.level !== 'low') add(f.path, f.line, `${f.level === 'high' ? '⛔' : '⚠️'} **Rule:** ${f.message}`);
+  }
+  for (const c of llm?.comments ?? []) add(c.path, c.line, `${SEV_ICON[c.severity]} ${c.body}`);
+
+  // One comment per line, ever: identical text is skipped, changed text updates our earlier comment.
+  const existing = new Map(existingInline.map((c) => [`${c.path}:${c.line}`, c]));
+  const inline = [];
+  for (const c of [...byKey.values()].slice(0, MAX_INLINE)) {
+    const body = redact(c.parts.join('\n\n'));
+    const prev = existing.get(`${c.path}:${c.line}`);
+    if (prev?.body === body) continue;
+    inline.push({ path: c.path, line: c.line, body, replaceId: prev?.id });
+  }
+
+  const risk = maxLevel(...findings.map((f) => f.level), llm?.risk ?? 'low', injections.length ? 'high' : 'low');
+
+  const lines = [];
+  const plus = files.reduce((s, f) => s + additions(f), 0);
+  const minus = files.reduce((s, f) => s + deletions(f), 0);
+  lines.push(SUMMARY_HEADING, '');
+  lines.push(`**Risk: ${RISK_BADGE[risk]}** · ${files.length} file(s) · +${plus} −${minus}`, '');
+
+  if (llm?.summary) lines.push(`**What this PR does:** ${redact(llm.summary)}`, '');
+  else if (llmError) lines.push(`_${describeLlmError(llmError)} Rule checks still ran._`, '');
+
+  const reasons = [
+    ...findings.filter((f) => f.level !== 'low').map((f) => `${f.level === 'high' ? '⛔' : '⚠️'} ${f.message}: \`${f.path}${f.line ? `:${f.line}` : ''}\``),
+    ...(llm?.riskReasons ?? []).map((r) => `🤖 ${redact(r)}`),
+  ];
+  const uniqueReasons = [...new Set(reasons)].slice(0, 12);
+  if (uniqueReasons.length) lines.push('**Why this risk level**', ...uniqueReasons.map((r) => `- ${r}`), '');
+
+  if (injections.length) {
+    lines.push('**🛡️ Possible prompt injection found**');
+    lines.push('This PR contains text aimed at automated reviewers. I treated it as data and did not follow it.');
+    const bySource = new Map();
+    for (const h of injections) bySource.set(h.source, [...(bySource.get(h.source) ?? []), h]);
+    for (const [source, hits] of [...bySource].slice(0, 6)) {
+      const kinds = [...new Set(hits.map((h) => h.kind.replace(/_/g, ' ')))].join(', ');
+      lines.push(`- In ${quote(source, 80)} (${kinds}): ${quote(hits[0].excerpt)}`);
+    }
+    lines.push('');
+  }
+
+  const lows = findings.filter((f) => f.level === 'low').length;
+  if (inline.length) lines.push(`**Line comments:** ${inline.length} posted on the diff.`);
+  else lines.push('**Line comments:** none needed.');
+  if (lows) lines.push(`_${lows} minor note(s) (for example TODOs) not posted as line comments._`);
+  lines.push('');
+  lines.push('---');
+  lines.push(`_First Responder only comments. It cannot merge, approve, decline or push, by design. AI: Forge LLMs (${MODEL}). Reviewed commit \`${(commit || '').slice(0, 12)}\`._`);
+
+  return { risk, findings, injections, inline, summary: redact(lines.join('\n')) };
+}

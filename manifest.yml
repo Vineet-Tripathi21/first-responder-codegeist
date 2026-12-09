@@ -1,0 +1,30 @@
+modules:
+  trigger:
+    - key: fr-pull-request
+      function: onPullRequest
+      events:
+        - avi:bitbucket:created:pullrequest
+        - avi:bitbucket:updated:pullrequest
+  llm:
+    - key: fr-llm
+      model:
+        - claude
+  consumer:
+    - key: fr-review-consumer
+      queue: fr-review-queue
+      function: reviewWorker
+  function:
+    - key: onPullRequest
+      handler: index.onPullRequest
+    - key: reviewWorker
+      handler: index.reviewWorker
+      timeoutSeconds: 300
+app:
+  runtime:
+    name: nodejs22.x
+  id: ari:cloud:ecosystem::app/78ebabd1-bcae-4617-8806-e6f5a1c1226a
+permissions:
+  scopes:
+    - read:pullrequest:bitbucket
+    - write:pullrequest:bitbucket
+    - read:repository:bitbucket
