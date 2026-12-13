@@ -40,4 +40,4 @@ See the [Privacy Policy](PRIVACY.md).
 
 ## Contact
 
-SUPPORT_CONTACT_TO_FILL_IN
+first2respond1@gmail.com
