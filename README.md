@@ -70,8 +70,8 @@ Requires the Forge CLI and Node.js 22 or later.
 
 ## Costs
 
-Forge LLMs bills every token to the app owner's Forge account. A typical review uses 1,500–4,000 tokens on
-Claude Haiku 5.5, a fraction of a cent. The daily AI review limit (default 100 per workspace) caps the spend;
+Forge LLMs bills every token to the app owner's Forge account. A typical review uses about 1,300–3,000 tokens on
+Claude Haiku 5.5 (more if the model's reply needs a retry), a fraction of a cent. The daily AI review limit (default 100 per workspace) caps the spend;
 past it, rule checks still run.
 
 See [SAFETY.md](SAFETY.md) for the safety design.
