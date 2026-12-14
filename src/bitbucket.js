@@ -1,6 +1,8 @@
 // The only Bitbucket calls this app makes. Reads, plus creating/updating its own comments.
-// There is deliberately no merge, approve, decline, push or branch call anywhere in the app,
-// and the app's scopes (read/write pull request, read repository) would not allow repo writes.
+// There is deliberately no merge, approve, decline, push or branch call anywhere in the app.
+// The app's scopes back this up: Bitbucket lets read:pullrequest:bitbucket create and edit
+// comments, while merge, approve, decline and request-changes need write:pullrequest:bitbucket,
+// which this app does not request (see manifest.yml and test/scopes.test.js).
 import api, { route } from '@forge/api';
 
 export const MAX_DIFF_CHARS = 2_000_000;
