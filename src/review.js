@@ -69,10 +69,12 @@ export function maskForModel(title, description, files) {
 
 export const AI_BUDGET_REACHED = 'BUDGET: daily AI review limit reached';
 export const AI_DISABLED = 'SETTINGS: AI review turned off';
+export const AI_TIMED_OUT = 'TIMEOUT: AI review timed out';
 
 export function describeLlmError(err) {
   const e = String(err ?? '');
   if (e === AI_DISABLED) return 'AI review is turned off in the workspace settings.';
+  if (e === AI_TIMED_OUT) return 'AI review unavailable: timed out.';
   if (e === AI_BUDGET_REACHED) {
     return "Today's AI review limit for this workspace is used up, so the AI review was skipped.";
   }
@@ -175,7 +177,7 @@ export function planReview({ title, description, diffText, commit, llm, llmError
   lines.push(`**Risk: ${RISK_BADGE[risk]}** · ${files.length} file(s) · +${plus} −${minus}`, '');
 
   if (llm?.summary) lines.push(`**What this PR does:** ${redact(llm.summary)}`, '');
-  else if (llmError) lines.push(`_${describeLlmError(llmError)} Rule checks still ran._`, '');
+  else if (llmError) lines.push(`_${describeLlmError(llmError)} Rules-only result: the rule checks and injection scan below still ran._`, '');
 
   const reasons = [
     ...findings.filter((f) => f.level !== 'low').map((f) => `${f.level === 'high' ? '⛔' : '⚠️'} ${f.message}: \`${f.path}${f.line ? `:${f.line}` : ''}\``),

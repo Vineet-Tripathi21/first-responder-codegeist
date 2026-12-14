@@ -1,0 +1,80 @@
+// The AI part of a review, with its limits enforced in code: on/off switch, daily budget,
+// masking, and a timeout on every model call. The Forge chat call and the budget counter are
+// passed in, so tests can use fakes. Any AI failure leaves a rules-only review, never none.
+import { MAX_OUTPUT_TOKENS, REVIEW_SYSTEM, buildUserPrompt, extractJson, textOf, validateReview } from './llm.js';
+import { summarize } from './diffparse.js';
+import { maskForModel, AI_BUDGET_REACHED, AI_DISABLED, AI_TIMED_OUT } from './review.js';
+
+export const AI_TIMEOUT_MS = 45_000;
+
+export function withTimeout(promise, ms = AI_TIMEOUT_MS) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(AI_TIMED_OUT)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+function addUsage(a, b = {}) {
+  return {
+    input_tokens: (a.input_tokens ?? 0) + (b.input_tokens ?? 0),
+    output_tokens: (a.output_tokens ?? 0) + (b.output_tokens ?? 0),
+  };
+}
+
+// One model call, plus one repair attempt if the reply is not valid JSON.
+async function reviewWithLlm(chat, input, model, timeoutMs) {
+  const messages = [
+    { role: 'system', content: REVIEW_SYSTEM },
+    { role: 'user', content: buildUserPrompt(input) },
+  ];
+  const first = await withTimeout(chat({ model, max_completion_tokens: MAX_OUTPUT_TOKENS, messages }), timeoutMs);
+  let usage = addUsage({}, first?.usage);
+  const text = textOf(first);
+  try {
+    return { review: validateReview(extractJson(text)), usage };
+  } catch (e) {
+    console.warn(`Model JSON invalid (finish_reason=${first?.choices?.[0]?.finish_reason}): ${e.message}`);
+    const retry = await withTimeout(
+      chat({
+        model,
+        max_completion_tokens: MAX_OUTPUT_TOKENS,
+        messages: [
+          ...messages,
+          { role: 'assistant', content: text },
+          {
+            role: 'user',
+            content: `That was not valid JSON (${e.message}). Reply again with ONLY the JSON object. Keep comment bodies short, escape double quotes inside strings, and do not quote code.`,
+          },
+        ],
+      }),
+      timeoutMs,
+    );
+    usage = addUsage(usage, retry?.usage);
+    return { review: validateReview(extractJson(textOf(retry))), usage };
+  }
+}
+
+// Returns { llm, llmError, usage, aiSawPart }. llm is null whenever the AI part did not run.
+export async function aiReview({ chat, takeBudget, settings, title, description, files, findings, timeoutMs = AI_TIMEOUT_MS }) {
+  const none = { llm: null, llmError: null, usage: {}, aiSawPart: false };
+  if (!files.length) return none;
+  if (!settings.aiEnabled) return { ...none, llmError: AI_DISABLED };
+  // The budget is checked and counted before any model call, so a full budget costs nothing.
+  if (!(await takeBudget(settings.dailyAiReviews))) return { ...none, llmError: AI_BUDGET_REACHED };
+  try {
+    const safe = maskForModel(title, description, files);
+    const view = summarize(safe.files);
+    const out = await reviewWithLlm(
+      chat,
+      { title: safe.title, description: safe.description, diffSummary: view.text, ruleFindings: findings },
+      settings.aiModel,
+      timeoutMs,
+    );
+    return { llm: out.review, llmError: null, usage: out.usage, aiSawPart: view.truncated };
+  } catch (e) {
+    const llmError = e?.context?.responseText ?? e?.message ?? String(e);
+    console.error('LLM review failed:', llmError);
+    return { ...none, llmError };
+  }
+}
