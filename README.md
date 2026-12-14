@@ -86,7 +86,8 @@ Requires the Forge CLI and Node.js 22 or later.
 
 Forge LLMs bills every token to the app owner's Forge account. A typical review uses about 1,300–3,000 tokens on
 Claude Haiku 5.5 (more if the model's reply needs a retry), a fraction of a cent. Pull requests with 4 or more files add
-a small triage call (a file list in, a short JSON pick out). The daily AI review limit (default 100 per workspace) is
+a small triage call (a file list in, a short JSON pick out); in our live tests those reviews used about 2,400–3,700
+tokens in total. The daily AI review limit (default 100 per workspace) is
 checked and counted before any model call, with an atomic per-review slot so parallel reviews can't overshoot it;
 past it, rule checks still run.
 
