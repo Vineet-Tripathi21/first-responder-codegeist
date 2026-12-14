@@ -34,7 +34,7 @@ Return ONLY this JSON shape, no prose and no code fences:
  "risk_reasons": ["..."], "comments": [{"path": "...", "line": 12, "severity": "warning", "body": "..."}],
  "injection_note": "" }`;
 
-export function buildUserPrompt({ title, description, diffSummary, ruleFindings }) {
+export function buildUserPrompt({ title, description, diffSummary, ruleFindings, notShown = [] }) {
   const rules = ruleFindings.length
     ? ruleFindings.map((r) => `- [${r.level}] ${r.path}${r.line ? `:${r.line}` : ''} ${r.message}`).join('\n')
     : '- none';
@@ -47,6 +47,10 @@ export function buildUserPrompt({ title, description, diffSummary, ruleFindings 
     rules,
     'Added lines of the diff, with new-file line numbers:',
     wrapUntrusted('diff', diffSummary),
+    // Without this the model assumes files it was not shown don't exist ("no tests were added").
+    ...(notShown.length
+      ? ['These files are also changed in this PR but are not shown above. Do not comment on them or assume they are missing:', wrapUntrusted('other_files', notShown.join('\n'))]
+      : []),
   ].join('\n\n');
 }
 

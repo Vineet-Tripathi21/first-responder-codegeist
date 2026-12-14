@@ -101,7 +101,13 @@ export async function aiReview({ chat, takeBudget, settings, title, description,
     const view = summarize(deep);
     const out = await reviewWithLlm(
       chat,
-      { title: safe.title, description: safe.description, diffSummary: view.text, ruleFindings: findings },
+      {
+        title: safe.title,
+        description: safe.description,
+        diffSummary: view.text,
+        ruleFindings: findings,
+        notShown: safe.files.filter((f) => !deep.includes(f)).map((f) => f.path),
+      },
       settings.aiModel,
       timeoutMs,
     );

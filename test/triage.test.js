@@ -56,6 +56,8 @@ test('the deep review only sees the files triage picked, and the summary says so
   const deepPrompt = seen[1][1].content;
   assert.ok(deepPrompt.includes('### bitbucket-pipelines.yml') && deepPrompt.includes('### src/auth/session.js'));
   assert.ok(!deepPrompt.includes('### src/util.js'));
+  // Files triage skipped are named, so the model doesn't think they are missing.
+  assert.ok(deepPrompt.includes('not shown above') && deepPrompt.includes('src/util.js'));
   assert.equal(ai.usage.input_tokens, 20);
   const plan = planReview({ title: 't', description: '', diffText: DIFF, commit: 'c', llm: ai.llm, triage: ai.triage });
   assert.ok(plan.summary.includes('**Reviewed in depth** (2 of 12 files, chosen by the AI)'));
