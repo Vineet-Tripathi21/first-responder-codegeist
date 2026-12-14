@@ -1,9 +1,9 @@
-import { Queue } from '@forge/events';
+import { Queue, InvocationError, InvocationErrorCode } from '@forge/events';
 import * as resolverPkg from '@forge/resolver';
 import { runReview } from './run.js';
 import { getPullRequest } from './bitbucket.js';
-import { getReview, getSettings, saveSettings, aiReviewsToday } from './store.js';
-import { mergeVerdict } from './review.js';
+import { getReview, getSettings, saveSettings, aiReviewsToday, saveFailure, getFailure } from './store.js';
+import { mergeVerdict, failureAction, activeFailure, MAX_REVIEW_RETRIES } from './review.js';
 import { BLOCK_ON } from './settings.js';
 import { MODELS } from './llm.js';
 
@@ -30,14 +30,37 @@ export async function onPullRequest(event) {
 
 // Queue consumer: does the review. Skips commits it already reviewed (unless forced by the
 // card's "Re-run review" button), so repeated "updated" events don't duplicate comments.
+// If the job throws, the queue retries it (twice, with backoff); after that the failure is
+// stored so the PR card shows "Review failed" with Re-run, and the merge check says why.
 export async function reviewWorker(event) {
   const { workspaceId, repoId, prId, force } = event.body ?? {};
+  const attempt = event.retryContext?.retryCount ?? 0;
+  const giveUp = async (message) => {
+    console.error(`Review pr=${prId} failed after ${attempt + 1} attempt(s): ${message}`);
+    try {
+      await saveFailure(repoId, prId, { at: new Date().toISOString(), message: String(message).slice(0, 200) });
+    } catch (e) {
+      console.error('Could not record the failure:', e?.message);
+    }
+  };
+  // Forge also retries jobs that time out; don't let one bad PR retry for a whole day.
+  if (attempt > MAX_REVIEW_RETRIES) {
+    await giveUp('the review kept failing or timing out');
+    return undefined;
+  }
   try {
     const result = await runReview({ workspaceId, repoId, prId, force: Boolean(force) });
     console.log(`Review pr=${prId}:`, JSON.stringify(result));
   } catch (e) {
-    console.error(`Review pr=${prId} failed:`, e?.message ?? String(e));
+    const message = e?.message ?? String(e);
+    const next = failureAction(attempt);
+    if (next.retry) {
+      console.warn(`Review pr=${prId} failed (attempt ${attempt + 1}), retrying in ${next.retryAfter} s: ${message}`);
+      return new InvocationError({ retryAfter: next.retryAfter, retryReason: InvocationErrorCode.FUNCTION_RETRY_REQUEST });
+    }
+    await giveUp(message);
   }
+  return undefined;
 }
 
 // Merge check: says no while the latest commit is unreviewed, high risk, or contains a
@@ -49,17 +72,18 @@ export async function mergeCheck(event) {
   try {
     const settings = await getSettings();
     if (settings.paused) return mergeVerdict(null, null, event.trigger?.type, settings);
+    const failure = await getFailure(repoId, prId);
     const pr = await getPullRequest(workspaceId, repoId, prId);
     const commit = pr.source?.commit?.hash;
     // On a push this check starts seconds after the push, while the review (~10 s) is still
     // running. Wait for it briefly so the PR shows the real verdict, not a stale "reviewing".
     let stored = await getReview(repoId, prId);
     const deadline = Date.now() + 18000;
-    while ((!stored || stored.commit !== commit) && Date.now() < deadline) {
+    while ((!stored || stored.commit !== commit) && !activeFailure(stored, failure) && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 2000));
       stored = await getReview(repoId, prId);
     }
-    const verdict = mergeVerdict(stored, commit, event.trigger?.type, settings);
+    const verdict = mergeVerdict(stored, commit, event.trigger?.type, settings, failure);
     console.log(`Merge check pr=${prId} (${event.trigger?.type}):`, JSON.stringify(verdict));
     return verdict;
   } catch (e) {
@@ -88,8 +112,8 @@ resolver.define('getReview', async ({ context }) => {
     console.error('Card context missing ids:', JSON.stringify(context?.extension ?? {}));
     return { error: 'Could not read this pull request from the page.' };
   }
-  const [review, settings] = await Promise.all([getReview(repoId, prId), getSettings()]);
-  return { review, paused: settings.paused };
+  const [review, settings, failure] = await Promise.all([getReview(repoId, prId), getSettings(), getFailure(repoId, prId)]);
+  return { review, paused: settings.paused, failure: activeFailure(review, failure) };
 });
 
 resolver.define('rerun', async ({ context }) => {

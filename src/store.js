@@ -19,6 +19,17 @@ export async function getReview(repoId, prId) {
   return (await kvs.get(reviewKey(repoId, prId))) ?? null;
 }
 
+// The last review attempt that failed after its retries, shown on the card.
+const failureKey = (repoId, prId) => `failed:${bare(repoId)}:${prId}`;
+
+export async function saveFailure(repoId, prId, failure) {
+  await kvs.set(failureKey(repoId, prId), failure);
+}
+
+export async function getFailure(repoId, prId) {
+  return (await kvs.get(failureKey(repoId, prId))) ?? null;
+}
+
 export async function getSettings() {
   return normalizeSettings((await kvs.get(SETTINGS_KEY)) ?? {});
 }

@@ -128,10 +128,26 @@ export function toStoredResult(plan, { commit, llm, llmError, usage = {}, prUrl,
   };
 }
 
+// A review job that throws is retried by the Forge queue this many times, then recorded
+// as failed so the PR card can offer Re-run.
+export const MAX_REVIEW_RETRIES = 2;
+export function failureAction(retryCount = 0) {
+  return retryCount < MAX_REVIEW_RETRIES ? { retry: true, retryAfter: 30 * (retryCount + 1) } : { retry: false };
+}
+
+// A failure counts only if it is newer than the last finished review.
+export function activeFailure(stored, failure) {
+  if (!failure?.at) return null;
+  return !stored?.reviewedAt || failure.at > stored.reviewedAt ? failure : null;
+}
+
 // Merge check verdict: pure, so it can be tested. Never merges anything; it can only say no.
-export function mergeVerdict(stored, currentCommit, trigger = 'on-merge', settings = {}) {
+export function mergeVerdict(stored, currentCommit, trigger = 'on-merge', settings = {}, failure = null) {
   const { paused, blockOn } = normalizeSettings(settings);
   if (paused) return { success: true, message: 'First Responder is paused for this workspace, so this check is not enforced.' };
+  if (activeFailure(stored, failure) && (!stored || stored.commit !== currentCommit)) {
+    return { success: false, message: "First Responder's review of this commit failed. Use Re-run review on the First Responder card, then merge." };
+  }
   if (!stored || !currentCommit || stored.commit !== currentCommit) {
     // On a push the review is usually still running; the check runs again when someone merges.
     return {

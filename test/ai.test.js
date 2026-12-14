@@ -36,3 +36,20 @@ test('a normal model reply is used', async () => {
   assert.equal(ai.llm.summary, 's');
   assert.equal(ai.usage.input_tokens, 5);
 });
+
+test('a failing review job is retried twice, then shown as failed until a newer review', async () => {
+  const { failureAction, activeFailure, MAX_REVIEW_RETRIES } = await import('../src/review.js');
+  assert.equal(MAX_REVIEW_RETRIES, 2);
+  assert.deepEqual(failureAction(0), { retry: true, retryAfter: 30 });
+  assert.deepEqual(failureAction(1), { retry: true, retryAfter: 60 });
+  assert.deepEqual(failureAction(2), { retry: false });
+  const stored = { commit: 'c1', risk: 'low', reasons: [], injectionSources: [], reviewedAt: '2026-12-15T10:00:00.000Z' };
+  const failure = { at: '2026-12-15T11:00:00.000Z', message: 'Bitbucket GET failed: 500' };
+  assert.equal(activeFailure(stored, failure), failure);
+  assert.equal(activeFailure({ ...stored, reviewedAt: '2026-12-15T12:00:00.000Z' }, failure), null); // Re-run succeeded
+  assert.equal(activeFailure(null, failure), failure);
+  const v = mergeVerdict(stored, 'c2', 'on-merge', {}, failure);
+  assert.equal(v.success, false);
+  assert.match(v.message, /failed\. Use Re-run review/);
+  assert.equal(mergeVerdict(stored, 'c1', 'on-merge', {}, null).success, true);
+});

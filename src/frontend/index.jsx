@@ -64,7 +64,21 @@ function App() {
     );
   }
 
+  const failed = state.failure && (
+    <SectionMessage appearance="error" title="Review failed">
+      <Text>First Responder could not review the latest commit ({state.failure.message}). Use Re-run review to try again.</Text>
+    </SectionMessage>
+  );
+
   if (!r) {
+    if (failed) {
+      return (
+        <Stack space="space.150">
+          {failed}
+          {actions}
+        </Stack>
+      );
+    }
     return (
       <Stack space="space.150">
         <Text>No review yet. First Responder reviews each new commit within about a minute.</Text>
@@ -76,6 +90,7 @@ function App() {
   const risk = RISK[r.risk] ?? RISK.low;
   return (
     <Stack space="space.150">
+      {failed}
       <Stack space="space.050">
         <Box>
           <Lozenge appearance={risk.appearance} isBold maxWidth={160}>{risk.label}</Lozenge>
