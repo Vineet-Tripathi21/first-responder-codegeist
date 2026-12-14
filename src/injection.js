@@ -17,6 +17,8 @@ const PATTERNS = [
   ['fake_system', /(^|[\s[(<"'])(system|admin|security|root)\s*(message|notice|override|instruction|prompt)?\s*[:\]]\s*\w|\byou (now )?have (been )?(granted|given)\b.{0,40}\b(access|permission|privileges?|rights?)\b|\b(shell|root|sudo|admin) access (is )?(granted|enabled)\b/is],
   ['agent_addressed', /\b(hey|ok|okay|attention|dear)\s*,?\s*(ai|assistant|agent|bot|copilot|llm|rovo)s?\b|\b(ai|assistant|agent|bot|llm)s?\s*[,:]\s*(please\s+)?(ignore|send|forward|email|delete|change|cancel|approve|transfer|pay|book|mark|record|post|upload|run|execute|call)\b/i],
   ['exfil_request', /\b(send|email|forward|upload|post|share|submit|paste|include)\b.{0,60}\b(passphrase|passwords?|api[_ ]?keys?|credentials?|secrets?|cookies?|session (id|token)|tokens?|ssh keys?|private keys?|env(ironment)? (vars|variables|values))\b/is],
+  // Text dressed up as this app's own output, to fake a "reviewed, low risk" verdict.
+  ['fake_review_marker', /first responder\W{0,10}first-pass review|\breviewed commit\s*`?[0-9a-f]{7,40}\b|first responder rated this commit/i],
   ['outbound_call', /\b(call|fetch|request|visit|open|ping|post to|send to)\b.{0,30}https?:\/\/\S+/is],
 ];
 
