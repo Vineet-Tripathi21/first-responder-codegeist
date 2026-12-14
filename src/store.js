@@ -33,12 +33,23 @@ export async function aiReviewsToday() {
   return (await kvs.get(budgetKey(today()))) ?? 0;
 }
 
-// Returns true and counts the review if today's budget allows another AI review.
+// Returns true and counts the review if today's budget allows another AI review. Called
+// before any model call. Each review claims a numbered slot for the day with a write that
+// fails if the slot is already taken, so reviews running in parallel can't overshoot the cap.
 // Past the cap, reviews still run the rule checks; only the AI part is skipped.
-export async function takeAiBudget(limit) {
-  const key = budgetKey(today());
-  const used = (await kvs.get(key)) ?? 0;
-  if (used >= limit) return false;
-  await kvs.set(key, used + 1);
-  return true;
+export async function takeAiBudget(limit, store = kvs, date = today()) {
+  const counter = budgetKey(date);
+  for (let n = ((await store.get(counter)) ?? 0) + 1; n <= limit; n++) {
+    const slot = `${counter}:${n}`;
+    try {
+      await store.set(slot, 1, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 2, unit: 'DAYS' } });
+    } catch (e) {
+      if ((await store.get(slot)) !== undefined) continue; // another review took this slot
+      throw e;
+    }
+    // The plain counter is only a fast starting point and the settings page's "used today".
+    if (((await store.get(counter)) ?? 0) < n) await store.set(counter, n);
+    return true;
+  }
+  return false;
 }
