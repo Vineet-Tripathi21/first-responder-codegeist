@@ -1,11 +1,13 @@
 // The AI part of a review, with its limits enforced in code: on/off switch, daily budget,
 // masking, and a timeout on every model call. The Forge chat call and the budget counter are
 // passed in, so tests can use fakes. Any AI failure leaves a rules-only review, never none.
-import { MAX_OUTPUT_TOKENS, REVIEW_SYSTEM, buildUserPrompt, extractJson, textOf, validateReview } from './llm.js';
+import { MAX_OUTPUT_TOKENS, REVIEW_SYSTEM, buildUserPrompt, extractJson, textOf, validateReview, TRIAGE_SYSTEM, TRIAGE_MAX_OUTPUT_TOKENS, buildTriagePrompt, validateTriage } from './llm.js';
 import { summarize } from './diffparse.js';
 import { maskForModel, AI_BUDGET_REACHED, AI_DISABLED, AI_TIMED_OUT } from './review.js';
 
 export const AI_TIMEOUT_MS = 45_000;
+// Small PRs go straight to the deep review; triage only pays off when there is a choice.
+export const TRIAGE_MIN_FILES = 4;
 
 export function withTimeout(promise, ms = AI_TIMEOUT_MS) {
   let timer;
@@ -55,23 +57,55 @@ async function reviewWithLlm(chat, input, model, timeoutMs) {
   }
 }
 
-// Returns { llm, llmError, usage, aiSawPart }. llm is null whenever the AI part did not run.
+// The triage call. A reply that isn't usable JSON falls back to the rule ranking; a timeout or
+// error is thrown, so the whole AI part becomes a labelled rules-only review.
+async function triage(chat, model, files, findings, timeoutMs) {
+  const res = await withTimeout(
+    chat({
+      model,
+      max_completion_tokens: TRIAGE_MAX_OUTPUT_TOKENS,
+      messages: [
+        { role: 'system', content: TRIAGE_SYSTEM },
+        { role: 'user', content: buildTriagePrompt(files, findings) },
+      ],
+    }),
+    timeoutMs,
+  );
+  let raw = null;
+  try {
+    raw = extractJson(textOf(res));
+  } catch (e) {
+    console.warn(`Triage JSON invalid, using rule ranking: ${e.message}`);
+  }
+  return { pick: validateTriage(raw, files, findings), usage: addUsage({}, res?.usage) };
+}
+
+// Returns { llm, llmError, usage, aiSawPart, triage }. llm is null whenever the AI part did not run.
 export async function aiReview({ chat, takeBudget, settings, title, description, files, findings, timeoutMs = AI_TIMEOUT_MS }) {
-  const none = { llm: null, llmError: null, usage: {}, aiSawPart: false };
+  const none = { llm: null, llmError: null, usage: {}, aiSawPart: false, triage: null };
   if (!files.length) return none;
   if (!settings.aiEnabled) return { ...none, llmError: AI_DISABLED };
   // The budget is checked and counted before any model call, so a full budget costs nothing.
   if (!(await takeBudget(settings.dailyAiReviews))) return { ...none, llmError: AI_BUDGET_REACHED };
   try {
     const safe = maskForModel(title, description, files);
-    const view = summarize(safe.files);
+    let pick = null;
+    let usage = {};
+    let deep = safe.files;
+    if (files.length >= TRIAGE_MIN_FILES) {
+      const t = await triage(chat, settings.aiModel, safe.files, findings, timeoutMs);
+      pick = t.pick;
+      usage = t.usage;
+      deep = pick.paths.map((p) => safe.files.find((f) => f.path === p));
+    }
+    const view = summarize(deep);
     const out = await reviewWithLlm(
       chat,
       { title: safe.title, description: safe.description, diffSummary: view.text, ruleFindings: findings },
       settings.aiModel,
       timeoutMs,
     );
-    return { llm: out.review, llmError: null, usage: out.usage, aiSawPart: view.truncated };
+    return { llm: out.review, llmError: null, usage: addUsage(usage, out.usage), aiSawPart: view.truncated, triage: pick };
   } catch (e) {
     const llmError = e?.context?.responseText ?? e?.message ?? String(e);
     console.error('LLM review failed:', llmError);

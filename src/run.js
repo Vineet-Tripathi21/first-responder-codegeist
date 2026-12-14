@@ -27,11 +27,11 @@ export async function runReview({ workspaceId, repoId, prId, force = false }) {
   const description = pr.description ?? pr.summary?.raw ?? '';
   const { text: diffText, cut: diffCut } = await bitbucket.getDiff(workspaceId, repoId, prId);
   const { files } = reviewableFiles(diffText, settings.ignorePaths);
-  const { llm, llmError, usage, aiSawPart } = await aiReview({
+  const { llm, llmError, usage, aiSawPart, triage } = await aiReview({
     chat, takeBudget: takeAiBudget, settings, title, description, files, findings: assess(files),
   });
 
-  const plan = planReview({ title, description, diffText, commit, llm, llmError, existingInline: own.map(inlineOf).filter(Boolean), ignore: settings.ignorePaths, model: settings.aiModel, aiSawPart, diffCut });
+  const plan = planReview({ title, description, diffText, commit, llm, llmError, existingInline: own.map(inlineOf).filter(Boolean), ignore: settings.ignorePaths, model: settings.aiModel, aiSawPart, diffCut, triage });
 
   let posted = 0;
   for (const c of plan.inline) {

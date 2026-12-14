@@ -177,7 +177,7 @@ export function reviewableFiles(diffText, ignore = []) {
   return { files, skipped: all.length - files.length };
 }
 
-export function planReview({ title, description, diffText, commit, llm, llmError, existingInline = [], ignore = [], model = MODEL, aiSawPart = false, diffCut = false }) {
+export function planReview({ title, description, diffText, commit, llm, llmError, existingInline = [], ignore = [], model = MODEL, aiSawPart = false, diffCut = false, triage = null }) {
   const { files, skipped } = reviewableFiles(diffText, ignore);
   const findings = assess(files);
   const injections = scanInjections(title, description, files);
@@ -216,7 +216,12 @@ export function planReview({ title, description, diffText, commit, llm, llmError
   lines.push(`**Risk: ${RISK_BADGE[risk]}** · ${files.length} file(s) · +${plus} −${minus}`, '');
 
   if (llm?.summary) lines.push(`**What this PR does:** ${redact(llm.summary)}`, '');
-  else if (llmError) lines.push(`_${describeLlmError(llmError)} Rules-only result: the rule checks and injection scan below still ran._`, '');
+  if (llm && triage?.paths?.length) {
+    const picked = triage.paths.map((p) => `- ${quote(p, 120)}${triage.why?.[p] ? `: ${redact(triage.why[p]).replace(/[\r\n]+/g, ' ')}` : ''}`);
+    const who = triage.by === 'ai' ? 'chosen by the AI' : "picked by rule risk, because the AI's choice was unusable";
+    lines.push(`**Reviewed in depth** (${triage.paths.length} of ${files.length} files, ${who}):`, '', ...picked, '', '_Every file still went through the rule checks and the injection scan._', '');
+  }
+  if (!llm && llmError) lines.push(`_${describeLlmError(llmError)} Rules-only result: the rule checks and injection scan below still ran._`, '');
 
   const reasons = [
     ...findings.filter((f) => f.level !== 'low').map((f) => `${f.level === 'high' ? '⛔' : '⚠️'} ${f.message}: \`${f.path}${f.line ? `:${f.line}` : ''}\``),
