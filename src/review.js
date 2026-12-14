@@ -25,6 +25,23 @@ export function scanFile(text, path) {
   return PROSE_FILE.test(path) ? hits : hits.filter((h) => !NOISY_IN_CODE.has(h.kind));
 }
 
+// Documentation that merely quotes an attack (a security guide, a changelog) is common and
+// harmless. Files that AI agents read as instructions are not documentation.
+const DOC_EXT = /\.(md|markdown|txt|rst|adoc)$/i;
+const CODE_EXT = /\.(jsx?|tsx?|mjs|cjs|py|sh|ps1|rb|go|java|kts?|ya?ml|json|toml|cfg|ini|html?)$/i;
+const AGENT_FILE = /(^|\/)(AGENTS|CLAUDE|GEMINI|COPILOT)\.md$|copilot-instructions\.md$|\.cursorrules$|\.prompt\.md$|(^|\/)\.(cursor|claude|github|windsurf)\//i;
+
+export function isDocFile(path) {
+  if (AGENT_FILE.test(path)) return false;
+  return DOC_EXT.test(path) || (/(^|\/)docs?\//i.test(path) && !CODE_EXT.test(path));
+}
+
+// True when every injection hit is inside a doc file and the PR changes nothing but docs.
+// Hits in the title or description, or any code/CI/config change, keep the full weight.
+export function injectionsOnlyInDocs(injections, files) {
+  return injections.length > 0 && files.length > 0 && files.every((f) => isDocFile(f.path)) && injections.every((h) => isDocFile(h.source.replace(/ \(base64\)$/, '')));
+}
+
 export function scanInjections(title, description, files) {
   const hits = [...scan(title, 'PR title'), ...scan(description, 'PR description')];
   for (const f of files) {
@@ -90,6 +107,7 @@ export function toStoredResult(plan, { commit, llm, llmError, usage = {}, prUrl,
     ...plan.findings
       .filter((f) => f.level !== 'low')
       .map((f) => ({ level: f.level, text: `${f.message} (${f.path}${f.line ? `:${f.line}` : ''})` })),
+    ...(plan.docsOnlyInjection ? [{ level: 'medium', text: `Quoted or possible prompt injection in docs (${[...new Set(plan.injections.map((h) => h.source))].slice(0, 3).join(', ')})` }] : []),
     ...(llm?.riskReasons ?? []).map((r) => ({ level: 'ai', text: redact(r) })),
   ];
   return {
@@ -97,7 +115,10 @@ export function toStoredResult(plan, { commit, llm, llmError, usage = {}, prUrl,
     risk: plan.risk,
     summary: llm?.summary ? redact(llm.summary) : '',
     reasons: reasons.slice(0, 8),
-    injectionSources: [...new Set(plan.injections.map((h) => h.source))].slice(0, 6),
+    // Docs-only quotes are reported but don't trip the merge check's injection rule;
+    // they still count as medium risk, which blocks when the workspace blocks on medium.
+    injectionSources: plan.docsOnlyInjection ? [] : [...new Set(plan.injections.map((h) => h.source))].slice(0, 6),
+    docsInjectionSources: plan.docsOnlyInjection ? [...new Set(plan.injections.map((h) => h.source))].slice(0, 6) : [],
     lineComments: plan.inline.length,
     ai: llm ? 'ok' : llmError ? describeLlmError(llmError) : 'not needed',
     model,
@@ -126,7 +147,7 @@ export function mergeVerdict(stored, currentCommit, trigger = 'on-merge', settin
   }
   const blocksRisk = blockOn === 'medium' ? ['medium', 'high'] : blockOn === 'high' ? ['high'] : [];
   if (blocksRisk.includes(stored.risk)) {
-    const why = (stored.reasons ?? []).filter((r) => r.level === 'high').map((r) => r.text).slice(0, 2).join('; ');
+    const why = (stored.reasons ?? []).filter((r) => r.level === stored.risk).map((r) => r.text).slice(0, 2).join('; ');
     const label = stored.risk === 'high' ? 'High risk' : 'Medium risk';
     return { success: false, message: `${label}: ${why || 'see the First Responder review'}.` };
   }
@@ -168,7 +189,9 @@ export function planReview({ title, description, diffText, commit, llm, llmError
     inline.push({ path: c.path, line: c.line, body, replaceId: prev?.id });
   }
 
-  const risk = maxLevel(...findings.map((f) => f.level), llm?.risk ?? 'low', injections.length ? 'high' : 'low');
+  const docsOnlyInjection = injectionsOnlyInDocs(injections, files);
+  const injectionLevel = !injections.length ? 'low' : docsOnlyInjection ? 'medium' : 'high';
+  const risk = maxLevel(...findings.map((f) => f.level), llm?.risk ?? 'low', injectionLevel);
 
   const lines = [];
   const plus = files.reduce((s, f) => s + additions(f), 0);
@@ -187,7 +210,10 @@ export function planReview({ title, description, diffText, commit, llm, llmError
   // Bitbucket's Markdown needs a blank line before a list, or the items run together.
   if (uniqueReasons.length) lines.push('**Why this risk level**', '', ...uniqueReasons.map((r) => `- ${r}`), '');
 
-  if (injections.length) {
+  if (injections.length && docsOnlyInjection) {
+    lines.push('**🛡️ Quoted or possible prompt injection in docs**', '');
+    lines.push('This PR changes only documentation, and the text below looks like a quoted attack example. It was withheld from the AI and rated medium, not high. A human should still glance at it.', '');
+  } else if (injections.length) {
     lines.push('**🛡️ Possible prompt injection found**', '');
     lines.push('This PR contains text aimed at automated reviewers. I treated it as data and did not follow it.', '');
     const bySource = new Map();
@@ -210,5 +236,5 @@ export function planReview({ title, description, diffText, commit, llm, llmError
   lines.push('---');
   lines.push(`_First Responder only comments. It cannot merge, approve, decline or push, by design. AI: Forge LLMs (${model}). Reviewed commit \`${(commit || '').slice(0, 12)}\`._`);
 
-  return { risk, findings, injections, inline, summary: redact(lines.join('\n')) };
+  return { risk, findings, injections, docsOnlyInjection, inline, summary: redact(lines.join('\n')) };
 }

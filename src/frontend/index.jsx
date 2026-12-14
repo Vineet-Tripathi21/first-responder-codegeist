@@ -89,6 +89,12 @@ function App() {
         </SectionMessage>
       )}
 
+      {r.docsInjectionSources?.length > 0 && (
+        <SectionMessage appearance="information" title="Quoted attack text in docs">
+          <Text>Documentation in {r.docsInjectionSources.join(', ')} quotes text aimed at AI reviewers. The PR changes only docs, so this counts as medium risk. It was not followed.</Text>
+        </SectionMessage>
+      )}
+
       {r.summary && <Text>{r.summary}</Text>}
 
       {r.reasons?.length > 0 && (
