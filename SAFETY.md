@@ -8,8 +8,12 @@ Everything below is enforced in code. The model's prompt also asks it to be care
 - The app calls only these Bitbucket endpoints (`src/bitbucket.js`): read a pull request, read its diff, list its
   comments, create a comment, update its own comment. There is no merge, approve, decline, push, branch or settings
   call anywhere in the code.
-- Its scopes match: read pull requests and repositories, write pull request comments, and app storage. It has no
-  repository write scope, so it could not push even if the code tried.
+- Its scopes match: `read:pullrequest:bitbucket`, `read:repository:bitbucket` and `storage:app`. Bitbucket lets the
+  read pull request scope create and edit comments, while merge, approve, decline and request-changes need
+  `write:pullrequest:bitbucket`, and pushing needs a repository write scope. The app requests neither, so it could
+  not merge, approve or push even if the code tried. (Versions before 6 also requested `write:pullrequest:bitbucket`;
+  it was removed once we confirmed comments don't need it.) `test/scopes.test.js` pins the scope list and fails on any
+  merge/approve/decline call in the source.
 - The merge check can only say "no". It never merges anything, and it only blocks a merge if a workspace admin
   marks it Required.
 
@@ -20,15 +24,27 @@ Everything below is enforced in code. The model's prompt also asks it to be care
   lengths, and retries once if the JSON is broken (`src/llm.js`).
 - Rule checks run before the model and can only raise the risk level. The model cannot talk a high-risk change down.
 - If the model is unavailable, blocked, turned off or over the daily limit, the rule checks still run and the summary
-  says why the AI part was skipped.
+  says why the AI part was skipped ("Rules-only result").
+- Every model call has a 45-second timeout. A hung call becomes a labelled rules-only review, and the merge check
+  still works from the rule result.
+- The model makes one bounded decision: for PRs with 4+ files it picks which files (at most 8) get a deep review.
+  Code drops unknown paths, caps the list, and falls back to the rule ranking if the reply is unusable. That choice
+  only decides where the AI looks; the rules and injection scan still cover every file.
 
 ## 3. Prompt injection
 
 - The title, description and diff are wrapped in `<untrusted-…>` tags with a random nonce, so content cannot fake the
   closing tag (`src/injection.js`).
 - A scanner looks for instructions aimed at AI reviewers, fake system messages, hidden HTML and comments, invisible
-  Unicode and base64-encoded instructions. Hits are reported in the summary, raise the risk to high, and fail the
-  merge check.
+  Unicode, base64-encoded instructions and text posing as First Responder's own verdict. Hits are reported in the
+  summary, raise the risk to high, and fail the merge check.
+- One exception, to cut noise: when every hit is in a documentation file and the PR changes only documentation, it is
+  reported as a quoted or possible injection and counts as medium (the merge check then follows the workspace's
+  strictness). Hits in the title or description, any code/CI/config change, or files that agents read as
+  instructions (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.github/`) keep it high. The lines stay withheld from the
+  model either way.
+- `test/adversarial.test.js` puts attack text in the title, description, file content, base64 and a forged summary,
+  and checks on the exact prompts sent that none of it reaches the model.
 - Flagged lines (and a flagged title or description) are replaced with a placeholder before the prompt is built, so
   the model reviews the code without being handed the attack. In testing, Atlassian's own AI moderation blocked
   prompts that contained the raw attack text; withholding it lets the AI review go ahead.
@@ -48,13 +64,20 @@ Everything below is enforced in code. The model's prompt also asks it to be care
 - Settings can only be read or changed from the settings page, which Bitbucket shows only to workspace admins. Each
   change is logged with the account that made it.
 - Merge-check strictness, the AI model, AI on/off, the daily AI limit and ignored paths are all admin settings.
+- **No configuration comes from the repository.** All of the above is stored in Forge storage and set only on the
+  settings page. The app never reads a config file from the repository or the PR branch, so a pull request cannot
+  change how it is reviewed.
 
 ## 6. Limits
 
 - At most 8 line comments per review, one comment per line, updated in place.
 - Diffs over 2,000,000 characters are cut; the model sees at most about 12,000 characters of added lines. The summary
   says when either happens.
-- A daily cap on AI reviews per workspace (default 100) bounds the cost.
+- A daily cap on AI reviews per workspace (default 100) bounds the cost. It is checked and counted before any model
+  call; each review claims a numbered slot with a write that fails if the slot is taken, so parallel reviews can't
+  overshoot it.
+- A review job that throws is retried twice by the Forge queue (after 30 and 60 seconds). After that the PR card shows
+  "Review failed" with Re-run, and the merge check says the review failed. Reviews are idempotent per commit.
 
 ## Known gaps
 
