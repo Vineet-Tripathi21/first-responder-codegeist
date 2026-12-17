@@ -3,7 +3,7 @@ import { chat } from '@forge/llm';
 import { assess } from './risk.js';
 import { aiReview } from './ai.js';
 import { planReview, reviewableFiles, toStoredResult, stopGuard, SUMMARY_HEADING } from './review.js';
-import { saveReview, takeAiBudget, getSettings, getStopEpoch } from './store.js';
+import { saveReview, takeAiBudget, getSettings, getStopEpoch, logEvent } from './store.js';
 import * as bitbucket from './bitbucket.js';
 
 function inlineOf(c) {
@@ -14,11 +14,22 @@ export async function runReview({ workspaceId, repoId, prId, force = false }) {
   const startEpoch = await getStopEpoch();
   const settings = await getSettings();
   if (settings.paused) return { skipped: 'paused in workspace settings' };
-  // Throws ReviewStopped if an admin paused since this review started. Checked before every write.
-  const live = stopGuard(startEpoch, async () => ({ paused: (await getSettings()).paused, epoch: await getStopEpoch() }));
   const pr = await bitbucket.getPullRequest(workspaceId, repoId, prId);
   if (pr.state !== 'OPEN') return { skipped: `state ${pr.state}` };
   const commit = pr.source?.commit?.hash ?? '';
+  const where = { repo: pr.destination?.repository?.full_name ?? '', prId, commit: commit.slice(0, 12), prUrl: pr.links?.html?.href ?? '' };
+
+  // Throws ReviewStopped if an admin paused since this review started. Checked before every write.
+  let posted = 0;
+  const guard = stopGuard(startEpoch, async () => ({ paused: (await getSettings()).paused, epoch: await getStopEpoch() }));
+  const live = async () => {
+    try {
+      await guard();
+    } catch (e) {
+      await logEvent({ ...where, outcome: 'stopped', note: `${e.message}; ${posted} comment(s) were already posted, nothing after` });
+      throw e;
+    }
+  };
 
   const own = await bitbucket.listOwnComments(workspaceId, repoId, prId);
   const summaryComment = own.find((c) => (c.content?.raw ?? '').startsWith(SUMMARY_HEADING));
@@ -36,7 +47,6 @@ export async function runReview({ workspaceId, repoId, prId, force = false }) {
 
   const plan = planReview({ title, description, diffText, commit, llm, llmError, existingInline: own.map(inlineOf).filter(Boolean), ignore: settings.ignorePaths, model: settings.aiModel, aiSawPart, diffCut, triage });
 
-  let posted = 0;
   for (const c of plan.inline) {
     await live();
     try {
@@ -53,6 +63,7 @@ export async function runReview({ workspaceId, repoId, prId, force = false }) {
 
   const stored = toStoredResult(plan, { commit, llm, llmError, usage, prUrl: pr.links?.html?.href, model: settings.aiModel });
   await saveReview(repoId, prId, stored);
+  await logEvent({ ...where, outcome: stored.needsHuman ? 'needs a human' : 'reviewed', risk: stored.risk, ai: stored.ai === 'ok' ? stored.model : stored.ai, tokens: stored.tokens, note: stored.needsHuman || (stored.injectionSources.length ? `prompt injection in ${stored.injectionSources.join(', ')}` : '') });
 
   return { risk: plan.risk, inline: posted, injections: plan.injections.length, findings: plan.findings.length, usage, llmError };
 }

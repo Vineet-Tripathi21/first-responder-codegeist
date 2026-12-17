@@ -2,7 +2,7 @@ import { Queue, InvocationError, InvocationErrorCode } from '@forge/events';
 import * as resolverPkg from '@forge/resolver';
 import { runReview } from './run.js';
 import { getPullRequest } from './bitbucket.js';
-import { getReview, getSettings, saveSettings, aiReviewsToday, saveFailure, getFailure } from './store.js';
+import { getReview, getSettings, saveSettings, aiReviewsToday, saveFailure, getFailure, logEvent, recentActivity } from './store.js';
 import { mergeVerdict, failureAction, activeFailure, ReviewStopped, MAX_REVIEW_RETRIES } from './review.js';
 import { BLOCK_ON } from './settings.js';
 import { MODELS } from './llm.js';
@@ -22,6 +22,7 @@ export async function onPullRequest(event) {
   }
   if ((await getSettings()).paused) {
     console.log('Paused in workspace settings: no review queued');
+    await logEvent({ outcome: 'skipped', repo: event.repository?.full_name ?? '', prId, note: 'paused in workspace settings' });
     return;
   }
   const { jobId } = await queue.push({ body: { workspaceId, repoId, prId } });
@@ -39,6 +40,7 @@ export async function reviewWorker(event) {
     console.error(`Review pr=${prId} failed after ${attempt + 1} attempt(s): ${message}`);
     try {
       await saveFailure(repoId, prId, { at: new Date().toISOString(), message: String(message).slice(0, 200) });
+      await logEvent({ outcome: 'failed', prId, note: String(message).slice(0, 200) });
     } catch (e) {
       console.error('Could not record the failure:', e?.message);
     }
@@ -144,10 +146,17 @@ resolver.define('getSettings', async ({ context }) => {
   return { settings, usedToday, blockOptions: BLOCK_ON, modelOptions: MODELS };
 });
 
+resolver.define('getActivity', async ({ context }) => {
+  if (!fromSettingsPage(context)) return { error: 'Not allowed here.' };
+  return { activity: await recentActivity() };
+});
+
 resolver.define('saveSettings', async ({ payload, context }) => {
   if (!fromSettingsPage(context)) return { error: 'Not allowed here.' };
+  const before = await getSettings();
   const settings = await saveSettings(payload?.settings);
   console.log(`Settings saved by ${context?.accountId}:`, JSON.stringify(settings));
+  if (before.paused !== settings.paused) await logEvent({ outcome: settings.paused ? 'paused' : 'resumed', note: 'by a workspace admin' });
   return { settings };
 });
 

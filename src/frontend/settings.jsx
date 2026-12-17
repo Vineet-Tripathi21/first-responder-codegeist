@@ -2,9 +2,12 @@ import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
   Box,
   Button,
+  DynamicTable,
   Heading,
   Inline,
   Label,
+  Link,
+  Lozenge,
   SectionMessage,
   Select,
   Spinner,
@@ -15,6 +18,51 @@ import ForgeReconciler, {
   Toggle,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+
+const OUTCOME = {
+  reviewed: 'success',
+  'needs a human': 'moved',
+  stopped: 'removed',
+  failed: 'removed',
+  skipped: 'default',
+  paused: 'removed',
+  resumed: 'success',
+};
+const RISK_LOOK = { low: 'success', medium: 'moved', high: 'removed' };
+
+function Activity() {
+  const [rows, setRows] = useState(null);
+  const load = () =>
+    invoke('getActivity')
+      .then((res) => setRows(res?.activity ?? []))
+      .catch(() => setRows([]));
+  useEffect(() => {
+    load();
+  }, []);
+  if (!rows) return <Spinner label="Loading activity" />;
+  const head = { cells: ['When', 'Pull request', 'Outcome', 'Risk', 'AI', 'Details'].map((c) => ({ key: c, content: c })) };
+  const body = rows.map((e, i) => ({
+    key: `${e.at}-${i}`,
+    cells: [
+      { key: 'at', content: new Date(e.at).toLocaleString() },
+      { key: 'pr', content: e.prId ? (e.prUrl ? <Link href={e.prUrl} openNewTab>{`${e.repo || 'PR'} #${e.prId}`}</Link> : `${e.repo || 'PR'} #${e.prId}`) : '—' },
+      { key: 'outcome', content: <Lozenge appearance={OUTCOME[e.outcome] ?? 'default'}>{e.outcome}</Lozenge> },
+      { key: 'risk', content: e.risk ? <Lozenge appearance={RISK_LOOK[e.risk]}>{e.risk}</Lozenge> : '' },
+      { key: 'ai', content: e.ai ? `${e.ai}${e.tokens ? ` · ${e.tokens} tokens` : ''}` : '' },
+      { key: 'note', content: e.note || (e.commit ? `commit ${e.commit}` : '') },
+    ],
+  }));
+  return (
+    <Stack space="space.100">
+      <Heading as="h3">Recent activity</Heading>
+      <Text>Every review, pause, stopped review and failure in this workspace, newest first. Kept for 30 days.</Text>
+      <DynamicTable head={head} rows={body} rowsPerPage={10} emptyView="No activity yet." />
+      <Box>
+        <Button appearance="subtle" onClick={load}>Refresh</Button>
+      </Box>
+    </Stack>
+  );
+}
 
 function App() {
   const [loading, setLoading] = useState(true);
@@ -145,6 +193,8 @@ function App() {
         {status === 'saved' && <Text>Saved.</Text>}
         {status === 'error' && <Text>Could not save. Try again.</Text>}
       </Inline>
+
+      <Activity />
     </Stack>
   );
 }

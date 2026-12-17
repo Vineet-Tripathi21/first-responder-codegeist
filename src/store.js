@@ -1,6 +1,6 @@
 // Review results, workspace settings and the daily AI budget, kept in Forge's key-value
 // store. Storage is per installation, so each workspace has its own.
-import { kvs } from '@forge/kvs';
+import { kvs, WhereConditions } from '@forge/kvs';
 import { normalizeSettings } from './settings.js';
 
 // Bitbucket UUIDs come wrapped in {}; storage keys don't allow braces.
@@ -72,4 +72,23 @@ export async function takeAiBudget(limit, store = kvs, date = today()) {
     return true;
   }
   return false;
+}
+
+// Activity log for the settings page: one key per event, kept 30 days. Keys count down from a
+// far-future time, so storage's ascending key order lists the newest event first.
+const LOG_PREFIX = 'log:';
+export const logKey = (now, rand = Math.random().toString(36).slice(2, 8)) => `${LOG_PREFIX}${String(1e13 - now).padStart(13, '0')}:${rand}`;
+
+// Never throws: a lost log line must not fail a review.
+export async function logEvent(entry, store = kvs, now = Date.now()) {
+  try {
+    await store.set(logKey(now), { at: new Date(now).toISOString(), ...entry }, { ttl: { value: 30, unit: 'DAYS' } });
+  } catch (e) {
+    console.error('Could not write the activity log:', e?.message);
+  }
+}
+
+export async function recentActivity(limit = 25) {
+  const page = await kvs.query().where('key', WhereConditions.beginsWith(LOG_PREFIX)).limit(limit).getMany();
+  return page.results.map((r) => r.value);
 }
