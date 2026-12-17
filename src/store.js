@@ -30,13 +30,22 @@ export async function getFailure(repoId, prId) {
   return (await kvs.get(failureKey(repoId, prId))) ?? null;
 }
 
-export async function getSettings() {
-  return normalizeSettings((await kvs.get(SETTINGS_KEY)) ?? {});
+export async function getSettings(store = kvs) {
+  return normalizeSettings((await store.get(SETTINGS_KEY)) ?? {});
 }
 
-export async function saveSettings(input) {
+// Bumped on every pause; see stopGuard in review.js.
+const STOP_KEY = 'stop-epoch';
+export async function getStopEpoch(store = kvs) {
+  return (await store.get(STOP_KEY)) ?? 0;
+}
+
+export async function saveSettings(input, store = kvs) {
   const settings = normalizeSettings(input);
-  await kvs.set(SETTINGS_KEY, settings);
+  const wasPaused = (await getSettings(store)).paused;
+  // Bump before saving, so a review that sees the old settings still sees the new counter.
+  if (settings.paused && !wasPaused) await store.set(STOP_KEY, (await getStopEpoch(store)) + 1);
+  await store.set(SETTINGS_KEY, settings);
   return settings;
 }
 

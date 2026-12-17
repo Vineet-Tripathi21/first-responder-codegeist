@@ -3,7 +3,7 @@ import * as resolverPkg from '@forge/resolver';
 import { runReview } from './run.js';
 import { getPullRequest } from './bitbucket.js';
 import { getReview, getSettings, saveSettings, aiReviewsToday, saveFailure, getFailure } from './store.js';
-import { mergeVerdict, failureAction, activeFailure, MAX_REVIEW_RETRIES } from './review.js';
+import { mergeVerdict, failureAction, activeFailure, ReviewStopped, MAX_REVIEW_RETRIES } from './review.js';
 import { BLOCK_ON } from './settings.js';
 import { MODELS } from './llm.js';
 
@@ -52,6 +52,10 @@ export async function reviewWorker(event) {
     const result = await runReview({ workspaceId, repoId, prId, force: Boolean(force) });
     console.log(`Review pr=${prId}:`, JSON.stringify(result));
   } catch (e) {
+    if (e instanceof ReviewStopped) {
+      console.log(`Review pr=${prId} stopped: ${e.message}. Nothing more was posted.`);
+      return undefined; // not a failure: never retried
+    }
     const message = e?.message ?? String(e);
     const next = failureAction(attempt);
     if (next.retry) {

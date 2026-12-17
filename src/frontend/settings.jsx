@@ -75,7 +75,10 @@ function App() {
             <Text>No reviews run, and the merge check passes without checking anything.</Text>
           </SectionMessage>
         ) : (
-          <Text>Stops all reviews in this workspace at once. Use it if First Responder misbehaves.</Text>
+          <Text>
+            Stops all reviews in this workspace at once, including any review already running: it posts nothing more,
+            even after you resume. Use it if First Responder misbehaves.
+          </Text>
         )}
         <Box>
           <Button

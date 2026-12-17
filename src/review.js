@@ -128,6 +128,17 @@ export function toStoredResult(plan, { commit, llm, llmError, usage = {}, prUrl,
   };
 }
 
+// Pause is a kill switch for reviews already running, not just for new ones. Clicking Pause
+// bumps a stop counter; a review notes the counter when it starts and checks it before every
+// write to Bitbucket. A review started before a pause can never post, even after Resume.
+export class ReviewStopped extends Error {}
+export function stopGuard(startEpoch, readState) {
+  return async () => {
+    const { paused, epoch } = await readState();
+    if (paused || epoch !== startEpoch) throw new ReviewStopped(paused ? 'paused during the review' : 'paused and resumed during the review');
+  };
+}
+
 // A review job that throws is retried by the Forge queue this many times, then recorded
 // as failed so the PR card can offer Re-run.
 export const MAX_REVIEW_RETRIES = 2;

@@ -2,8 +2,8 @@
 import { chat } from '@forge/llm';
 import { assess } from './risk.js';
 import { aiReview } from './ai.js';
-import { planReview, reviewableFiles, toStoredResult, SUMMARY_HEADING } from './review.js';
-import { saveReview, takeAiBudget, getSettings } from './store.js';
+import { planReview, reviewableFiles, toStoredResult, stopGuard, SUMMARY_HEADING } from './review.js';
+import { saveReview, takeAiBudget, getSettings, getStopEpoch } from './store.js';
 import * as bitbucket from './bitbucket.js';
 
 function inlineOf(c) {
@@ -11,8 +11,11 @@ function inlineOf(c) {
 }
 
 export async function runReview({ workspaceId, repoId, prId, force = false }) {
+  const startEpoch = await getStopEpoch();
   const settings = await getSettings();
   if (settings.paused) return { skipped: 'paused in workspace settings' };
+  // Throws ReviewStopped if an admin paused since this review started. Checked before every write.
+  const live = stopGuard(startEpoch, async () => ({ paused: (await getSettings()).paused, epoch: await getStopEpoch() }));
   const pr = await bitbucket.getPullRequest(workspaceId, repoId, prId);
   if (pr.state !== 'OPEN') return { skipped: `state ${pr.state}` };
   const commit = pr.source?.commit?.hash ?? '';
@@ -35,6 +38,7 @@ export async function runReview({ workspaceId, repoId, prId, force = false }) {
 
   let posted = 0;
   for (const c of plan.inline) {
+    await live();
     try {
       if (c.replaceId) await bitbucket.updateComment(workspaceId, repoId, prId, c.replaceId, c.body);
       else await bitbucket.postComment(workspaceId, repoId, prId, c.body, { path: c.path, line: c.line });
@@ -43,6 +47,7 @@ export async function runReview({ workspaceId, repoId, prId, force = false }) {
       console.error(`Inline comment on ${c.path}:${c.line} failed:`, e.message);
     }
   }
+  await live();
   if (summaryComment) await bitbucket.updateComment(workspaceId, repoId, prId, summaryComment.id, plan.summary);
   else await bitbucket.postComment(workspaceId, repoId, prId, plan.summary);
 
