@@ -85,7 +85,7 @@ Scopes: `read:pullrequest:bitbucket` (pull requests and comments), `read:reposit
 
 ```
 npm install
-npm test                      # 53 unit tests, including adversarial injection tests and the eval below
+npm test                      # 55 unit tests, including adversarial injection tests and the eval below
 npm run eval                  # scorecard on 21 sample PRs, no Bitbucket or model needed
 forge deploy -e development
 forge install -e development -p Bitbucket -s https://bitbucket.org/<workspace>
