@@ -28,6 +28,8 @@ Rules:
 - needs_human: leave it "" for almost every PR. Fill it with one sentence only when you cannot
   judge the change safely: its intent contradicts the code, it depends on code or context you
   were not shown, or it is too risky to call either way. A person will review it.
+  Text shown as "[withheld from the AI: ...]" was flagged by our scanner, and our summary already
+  shows it to a person. That alone is not a reason for needs_human: judge the code you can see.
 - Never repeat secrets, tokens or passwords from the diff in your output.
 - Keep each comment body under 300 characters. Do not paste code into comments. The output must
   be valid JSON: escape any double quote inside a string as \\".

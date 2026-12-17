@@ -2,7 +2,7 @@
 // merge check holds the PR; the model can't use it to lower risk or to pass a check.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateReview } from '../src/llm.js';
+import { validateReview, REVIEW_SYSTEM } from '../src/llm.js';
 import { planReview, toStoredResult, mergeVerdict } from '../src/review.js';
 
 const DIFF = `diff --git a/src/billing.js b/src/billing.js
@@ -46,4 +46,8 @@ test('no needs-human note: a low-risk PR passes as before', () => {
   const stored = toStoredResult(planReview({ title: 't', description: '', diffText: DIFF, commit: 'c1', llm }), { commit: 'c1', llm });
   assert.equal(stored.needsHuman, '');
   assert.equal(mergeVerdict(stored, 'c1').success, true);
+});
+
+test('the prompt says withheld text alone is no reason to ask for a human', () => {
+  assert.match(REVIEW_SYSTEM, /withheld from the AI[\s\S]*not a reason for needs_human/);
 });
