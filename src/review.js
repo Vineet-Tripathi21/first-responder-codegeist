@@ -1,5 +1,6 @@
 // Builds the review from the diff, rule findings, injection scan and model output.
 // Pure (no I/O) so it can be unit-tested; run.js does the Bitbucket and model calls.
+import { createHash } from 'node:crypto';
 import { parseDiff, additions, deletions } from './diffparse.js';
 import { assess, maxLevel } from './risk.js';
 import { scan } from './injection.js';
@@ -8,6 +9,11 @@ import { MODEL } from './llm.js';
 import { isIgnored, normalizeSettings } from './settings.js';
 
 export const SUMMARY_HEADING = '## 🚑 First Responder: first-pass review';
+
+// The title and description are scanned too, so a review is only current for this commit AND this text:
+// an injection added to the description after a clean review gets a fresh review.
+export const textHash = (title, description) => createHash('sha256').update(`${title}\n${description}`).digest('hex').slice(0, 16);
+export const alreadyReviewed = (stored, commit, hash) => Boolean(commit) && stored?.commit === commit && stored?.textHash === hash;
 const MAX_INLINE = 8;
 const RISK_BADGE = { low: '🟢 LOW', medium: '🟠 MEDIUM', high: '🔴 HIGH' };
 const SEV_ICON = { blocker: '⛔', warning: '⚠️', info: 'ℹ️' };
@@ -102,7 +108,7 @@ export function describeLlmError(err) {
 }
 
 // The compact result kept in storage for the PR card and the merge check.
-export function toStoredResult(plan, { commit, llm, llmError, usage = {}, prUrl, model = MODEL, now = new Date() }) {
+export function toStoredResult(plan, { commit, textHash = '', llm, llmError, usage = {}, prUrl, model = MODEL, now = new Date() }) {
   const reasons = [
     ...plan.findings
       .filter((f) => f.level !== 'low')
@@ -112,6 +118,7 @@ export function toStoredResult(plan, { commit, llm, llmError, usage = {}, prUrl,
   ];
   return {
     commit,
+    textHash,
     risk: plan.risk,
     summary: llm?.summary ? redact(llm.summary) : '',
     reasons: reasons.slice(0, 8),

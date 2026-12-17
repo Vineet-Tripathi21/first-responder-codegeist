@@ -2,8 +2,8 @@
 import { chat } from '@forge/llm';
 import { assess } from './risk.js';
 import { aiReview } from './ai.js';
-import { planReview, reviewableFiles, toStoredResult, stopGuard, SUMMARY_HEADING } from './review.js';
-import { saveReview, takeAiBudget, getSettings, getStopEpoch, logEvent } from './store.js';
+import { planReview, reviewableFiles, toStoredResult, stopGuard, textHash, alreadyReviewed, SUMMARY_HEADING } from './review.js';
+import { saveReview, getReview, takeAiBudget, getSettings, getStopEpoch, logEvent } from './store.js';
 import * as bitbucket from './bitbucket.js';
 
 function inlineOf(c) {
@@ -11,7 +11,7 @@ function inlineOf(c) {
 }
 
 export async function runReview({ workspaceId, repoId, prId, force = false }) {
-  const [startEpoch, settings] = await Promise.all([getStopEpoch(), getSettings()]);
+  const [startEpoch, settings, previous] = await Promise.all([getStopEpoch(), getSettings(), getReview(repoId, prId)]);
   if (settings.paused) return { skipped: 'paused in workspace settings' };
   const pr = await bitbucket.getPullRequest(workspaceId, repoId, prId);
   if (pr.state !== 'OPEN') return { skipped: `state ${pr.state}` };
@@ -30,14 +30,14 @@ export async function runReview({ workspaceId, repoId, prId, force = false }) {
     }
   };
 
-  const own = await bitbucket.listOwnComments(workspaceId, repoId, prId);
-  const summaryComment = own.find((c) => (c.content?.raw ?? '').startsWith(SUMMARY_HEADING));
-  if (!force && commit && summaryComment?.content?.raw?.includes(`Reviewed commit \`${commit.slice(0, 12)}\``)) {
-    return { skipped: 'commit already reviewed' };
-  }
-
   const title = pr.title ?? '';
   const description = pr.description ?? pr.summary?.raw ?? '';
+  const hash = textHash(title, description);
+  const own = await bitbucket.listOwnComments(workspaceId, repoId, prId);
+  const summaryComment = own.find((c) => (c.content?.raw ?? '').startsWith(SUMMARY_HEADING));
+  if (!force && summaryComment && alreadyReviewed(previous, commit, hash)) {
+    return { skipped: 'commit and description already reviewed' };
+  }
   const { text: diffText, cut: diffCut } = await bitbucket.getDiff(workspaceId, repoId, prId);
   const { files } = reviewableFiles(diffText, settings.ignorePaths);
   const { llm, llmError, usage, aiSawPart, triage } = await aiReview({
@@ -60,7 +60,7 @@ export async function runReview({ workspaceId, repoId, prId, force = false }) {
   if (summaryComment) await bitbucket.updateComment(workspaceId, repoId, prId, summaryComment.id, plan.summary);
   else await bitbucket.postComment(workspaceId, repoId, prId, plan.summary);
 
-  const stored = toStoredResult(plan, { commit, llm, llmError, usage, prUrl: pr.links?.html?.href, model: settings.aiModel });
+  const stored = toStoredResult(plan, { commit, textHash: hash, llm, llmError, usage, prUrl: pr.links?.html?.href, model: settings.aiModel });
   await saveReview(repoId, prId, stored);
   await logEvent({ ...where, outcome: stored.needsHuman ? 'needs a human' : 'reviewed', risk: stored.risk, ai: stored.ai === 'ok' ? stored.model : stored.ai, tokens: stored.tokens, note: stored.needsHuman || (stored.injectionSources.length ? `prompt injection in ${stored.injectionSources.join(', ')}` : '') });
 
