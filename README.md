@@ -36,7 +36,8 @@ When a pull request is opened or gets new commits, First Responder:
 5. **Posts the result:**
    - line comments on the risky added lines (rule findings and AI notes together, one comment per line);
    - one summary comment: risk level, what the PR does, why, and any prompt injection found.
-   Both are updated in place on later commits instead of adding duplicates.
+   Both are updated in place on later commits instead of adding duplicates; a line comment the latest review no
+   longer raises (the AI moved the point to another line) is edited to "Outdated".
 6. **Shows it in the PR sidebar:** a card with the risk, reasons, injection warning, and a "Re-run review" button.
    If a review job fails, the queue retries it twice; after that the card says "Review failed" next to Re-run.
 7. **Can block risky merges:** the "First Responder risk check" merge check fails while the latest commit is

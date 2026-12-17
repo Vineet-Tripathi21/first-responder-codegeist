@@ -80,14 +80,15 @@ Everything below is enforced in code. The model's prompt also asks it to be care
 
 ## 6. Limits
 
-- At most 8 line comments per review, one comment per line, updated in place.
+- At most 8 line comments per review, one comment per line, updated in place. An earlier comment the latest review no
+  longer raises is edited to "Outdated" (only in files the AI read in full that time, never after a failed AI call).
 - Diffs over 2,000,000 characters are cut; the model sees at most about 12,000 characters of added lines. The summary
   says when either happens.
 - A daily cap on AI reviews per workspace (default 100) bounds the cost. It is checked and counted before any model
   call; each review claims a numbered slot with a write that fails if the slot is taken, so parallel reviews can't
   overshoot it.
 - A review job that throws is retried twice by the Forge queue (after 30 and 60 seconds). After that the PR card shows
-  "Review failed" with Re-run, and the merge check says the review failed. Reviews are idempotent per commit.
+  "Review failed" with Re-run, and the merge check says the review failed. Reviews are idempotent per commit and description.
 
 ## Known gaps
 
