@@ -5,7 +5,3 @@ const SECRET_PATTERNS =
 export function redact(text) {
   return text ? String(text).replace(SECRET_PATTERNS, '[REDACTED]') : text;
 }
-
-export function containsSecret(text) {
-  return new RegExp(SECRET_PATTERNS.source).test(String(text ?? ''));
-}

@@ -32,8 +32,7 @@ test('pausing bumps the stop counter; resuming and other saves do not', async ()
 
 test('a pause mid-review stops the next write; nothing after it is posted', async () => {
   const store = memoryStore();
-  const read = async () => ({ paused: (await store.get('settings'))?.paused ?? false, epoch: await getStopEpoch(store) });
-  const live = stopGuard(await getStopEpoch(store), read);
+  const live = stopGuard(await getStopEpoch(store), () => getStopEpoch(store));
   const posted = [];
   const comments = ['a', 'b', 'c', 'summary'];
   const run = (async () => {
@@ -46,13 +45,21 @@ test('a pause mid-review stops the next write; nothing after it is posted', asyn
   assert.deepEqual(posted, ['a']);
 });
 
+test('pausing bumps the counter before saving paused, so the counter alone tells a review to stop', async () => {
+  const writes = [];
+  const store = memoryStore();
+  const spy = { get: store.get, set: async (k, v) => (writes.push(k), store.set(k, v)) };
+  await saveSettings({ paused: true }, spy);
+  assert.deepEqual(writes, ['stop-epoch', 'settings']);
+});
+
 test('a review stopped by a pause stays stopped after Resume; a new review runs', async () => {
   const store = memoryStore();
-  const read = async () => ({ paused: (await store.get('settings'))?.paused ?? false, epoch: await getStopEpoch(store) });
+  const read = () => getStopEpoch(store);
   const old = stopGuard(await getStopEpoch(store), read);
   await saveSettings({ paused: true }, store);
   await saveSettings({ paused: false }, store);
-  await assert.rejects(old(), /paused and resumed/);
+  await assert.rejects(old(), ReviewStopped);
   const fresh = stopGuard(await getStopEpoch(store), read);
   await fresh(); // does not throw
 });

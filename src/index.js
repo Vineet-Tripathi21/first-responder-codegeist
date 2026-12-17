@@ -78,12 +78,11 @@ export async function mergeCheck(event) {
   try {
     const settings = await getSettings();
     if (settings.paused) return mergeVerdict(null, null, event.trigger?.type, settings);
-    const failure = await getFailure(repoId, prId);
-    const pr = await getPullRequest(workspaceId, repoId, prId);
+    const [failure, pr, first] = await Promise.all([getFailure(repoId, prId), getPullRequest(workspaceId, repoId, prId), getReview(repoId, prId)]);
+    let stored = first;
     const commit = pr.source?.commit?.hash;
     // On a push this check starts seconds after the push, while the review (~10 s) is still
     // running. Wait for it briefly so the PR shows the real verdict, not a stale "reviewing".
-    let stored = await getReview(repoId, prId);
     const deadline = Date.now() + 18000;
     while ((!stored || stored.commit !== commit) && !activeFailure(stored, failure) && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 2000));

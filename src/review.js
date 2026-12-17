@@ -134,10 +134,10 @@ export function toStoredResult(plan, { commit, llm, llmError, usage = {}, prUrl,
 // bumps a stop counter; a review notes the counter when it starts and checks it before every
 // write to Bitbucket. A review started before a pause can never post, even after Resume.
 export class ReviewStopped extends Error {}
-export function stopGuard(startEpoch, readState) {
+// Only the counter is read: saveSettings bumps it before it saves paused, so one read per write.
+export function stopGuard(startEpoch, readEpoch) {
   return async () => {
-    const { paused, epoch } = await readState();
-    if (paused || epoch !== startEpoch) throw new ReviewStopped(paused ? 'paused during the review' : 'paused and resumed during the review');
+    if ((await readEpoch()) !== startEpoch) throw new ReviewStopped('paused during the review');
   };
 }
 

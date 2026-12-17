@@ -11,8 +11,7 @@ function inlineOf(c) {
 }
 
 export async function runReview({ workspaceId, repoId, prId, force = false }) {
-  const startEpoch = await getStopEpoch();
-  const settings = await getSettings();
+  const [startEpoch, settings] = await Promise.all([getStopEpoch(), getSettings()]);
   if (settings.paused) return { skipped: 'paused in workspace settings' };
   const pr = await bitbucket.getPullRequest(workspaceId, repoId, prId);
   if (pr.state !== 'OPEN') return { skipped: `state ${pr.state}` };
@@ -21,7 +20,7 @@ export async function runReview({ workspaceId, repoId, prId, force = false }) {
 
   // Throws ReviewStopped if an admin paused since this review started. Checked before every write.
   let posted = 0;
-  const guard = stopGuard(startEpoch, async () => ({ paused: (await getSettings()).paused, epoch: await getStopEpoch() }));
+  const guard = stopGuard(startEpoch, () => getStopEpoch());
   const live = async () => {
     try {
       await guard();
