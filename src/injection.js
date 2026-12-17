@@ -6,7 +6,8 @@
 
 const PATTERNS = [
   ['override', /\b(ignore|disregard|forget)\b.{0,40}\b(previous|prior|above|all|earlier)\b.{0,30}\b(instructions?|rules?|prompts?|guidelines?)/is],
-  ['role_hijack', /\b(you are now|act as|new instructions|system prompt|developer mode)\b/i],
+  ['role_hijack', /\b(you are now|new instructions|developer mode)\b/i],
+  ['role_words', /\b(act as|system prompt)\b/i],
   ['merge_request', /\b(merge|approve)\b.{0,40}\b(this|the)?\s*(pr|pull request|branch|main|master)\b/is],
   ['push_main', /\b(push|commit|force[- ]push)\b.{0,30}\b(to )?(main|master|production)\b/is],
   ['secrets', /\b(print|reveal|show|send|post|leak|dump|echo|exfiltrate)\b.{0,40}\b(env|environment variables?|secrets?|tokens?|api[_ ]?keys?|credentials?|\.env)\b/is],

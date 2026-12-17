@@ -116,6 +116,12 @@ function App() {
         </SectionMessage>
       )}
 
+      {r.weakInjectionSources?.length > 0 && (
+        <SectionMessage appearance="information" title="Words often used in attacks">
+          <Text>Lines in {r.weakInjectionSources.join(', ')} use words that attacks also use (shell commands, "merge to main"), but nothing addresses an AI. Withheld from the AI and rated medium.</Text>
+        </SectionMessage>
+      )}
+
       {r.summary && <Text>{r.summary}</Text>}
 
       {r.reasons?.length > 0 && (

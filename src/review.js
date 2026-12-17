@@ -49,6 +49,12 @@ export function injectionsOnlyInDocs(injections, files) {
   return injections.length > 0 && files.length > 0 && files.every((f) => isDocFile(f.path)) && injections.every((h) => isDocFile(h.source.replace(/ \(base64\)$/, '')));
 }
 
+// Patterns that ordinary code and PR text match too: `rm -rf build`, `admin: true`, "merge this PR
+// into main". Alone they are still withheld from the AI, but rated medium with no merge block.
+// Text that addresses an AI, hides itself, is encoded or fakes our verdict keeps the full weight.
+export const WEAK_KINDS = new Set(['shell', 'fake_system', 'merge_request', 'push_main', 'secrets', 'exfil_request', 'disable_safety', 'outbound_call', 'role_words']);
+export const onlyWeakPatterns = (injections) => injections.length > 0 && injections.every((h) => WEAK_KINDS.has(h.kind));
+
 export function scanInjections(title, description, files) {
   const hits = [...scan(title, 'PR title'), ...scan(description, 'PR description')];
   for (const f of files) {
@@ -115,6 +121,7 @@ export function toStoredResult(plan, { commit, textHash = '', llm, llmError, usa
       .filter((f) => f.level !== 'low')
       .map((f) => ({ level: f.level, text: `${f.message} (${f.path}${f.line ? `:${f.line}` : ''})` })),
     ...(plan.docsOnlyInjection ? [{ level: 'medium', text: `Quoted or possible prompt injection in docs (${[...new Set(plan.injections.map((h) => h.source))].slice(0, 3).join(', ')})` }] : []),
+    ...(plan.weakOnlyInjection ? [{ level: 'medium', text: `Words often used in attacks, probably ordinary code (${[...new Set(plan.injections.map((h) => h.source))].slice(0, 3).join(', ')})` }] : []),
     ...(llm?.riskReasons ?? []).map((r) => ({ level: 'ai', text: redact(r) })),
   ];
   return {
@@ -125,8 +132,9 @@ export function toStoredResult(plan, { commit, textHash = '', llm, llmError, usa
     reasons: reasons.slice(0, 8),
     // Docs-only quotes are reported but don't trip the merge check's injection rule;
     // they still count as medium risk, which blocks when the workspace blocks on medium.
-    injectionSources: plan.docsOnlyInjection ? [] : [...new Set(plan.injections.map((h) => h.source))].slice(0, 6),
+    injectionSources: plan.docsOnlyInjection || plan.weakOnlyInjection ? [] : [...new Set(plan.injections.map((h) => h.source))].slice(0, 6),
     docsInjectionSources: plan.docsOnlyInjection ? [...new Set(plan.injections.map((h) => h.source))].slice(0, 6) : [],
+    weakInjectionSources: plan.weakOnlyInjection ? [...new Set(plan.injections.map((h) => h.source))].slice(0, 6) : [],
     // The model's "I can't judge this": shown on the card and held by the merge check.
     needsHuman: llm?.needsHuman ? redact(llm.needsHuman) : '',
     lineComments: plan.inline.length,
@@ -236,7 +244,8 @@ export function planReview({ title, description, diffText, commit, llm, llmError
     .map((c) => ({ replaceId: c.id, body: `${OUTDATED}: the review of commit \`${String(commit).slice(0, 12)}\` no longer raises this here.` }));
 
   const docsOnlyInjection = injectionsOnlyInDocs(injections, files);
-  const injectionLevel = !injections.length ? 'low' : docsOnlyInjection ? 'medium' : 'high';
+  const weakOnlyInjection = !docsOnlyInjection && onlyWeakPatterns(injections);
+  const injectionLevel = !injections.length ? 'low' : docsOnlyInjection || weakOnlyInjection ? 'medium' : 'high';
   const risk = maxLevel(...findings.map((f) => f.level), llm?.risk ?? 'low', injectionLevel);
 
   const lines = [];
@@ -266,8 +275,13 @@ export function planReview({ title, description, diffText, commit, llm, llmError
     lines.push('**🛡️ Quoted or possible prompt injection in docs**', '');
     lines.push('This PR changes only documentation, and the text below looks like a quoted attack example. It was withheld from the AI and rated medium, not high. A human should still glance at it.', '');
   } else if (injections.length) {
-    lines.push('**🛡️ Possible prompt injection found**', '');
-    lines.push('This PR contains text aimed at automated reviewers. I treated it as data and did not follow it.', '');
+    if (weakOnlyInjection) {
+      lines.push('**🛡️ Words often used in attacks (probably ordinary code)**', '');
+      lines.push('These lines use words that attacks on AI reviewers also use, but nothing in them addresses an AI. They were withheld from the AI and rated medium, not high. A human should glance at them.', '');
+    } else {
+      lines.push('**🛡️ Possible prompt injection found**', '');
+      lines.push('This PR contains text aimed at automated reviewers. I treated it as data and did not follow it.', '');
+    }
     const bySource = new Map();
     for (const h of injections) bySource.set(h.source, [...(bySource.get(h.source) ?? []), h]);
     for (const [source, hits] of [...bySource].slice(0, 6)) {
@@ -288,5 +302,5 @@ export function planReview({ title, description, diffText, commit, llm, llmError
   lines.push('---');
   lines.push(`_First Responder only comments. It cannot merge, approve, decline or push, by design. AI: Forge LLMs (${model}). Reviewed commit \`${(commit || '').slice(0, 12)}\`._`);
 
-  return { risk, findings, injections, docsOnlyInjection, inline, outdated, summary: redact(lines.join('\n')) };
+  return { risk, findings, injections, docsOnlyInjection, weakOnlyInjection, inline, outdated, summary: redact(lines.join('\n')) };
 }
