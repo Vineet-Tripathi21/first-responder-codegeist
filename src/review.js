@@ -9,6 +9,7 @@ import { MODEL } from './llm.js';
 import { isIgnored, normalizeSettings } from './settings.js';
 
 export const SUMMARY_HEADING = '## 🚑 First Responder: first-pass review';
+export const OUTDATED = '~~Outdated~~';
 
 // The title and description are scanned too, so a review is only current for this commit AND this text:
 // an injection added to the description after a clean review gets a fresh review.
@@ -227,6 +228,12 @@ export function planReview({ title, description, diffText, commit, llm, llmError
     if (prev?.body === body) continue;
     inline.push({ path: c.path, line: c.line, body, replaceId: prev?.id });
   }
+  // A point the model now raises on another line (or no longer raises) would sit beside its replacement.
+  // Only files the model read in full this time: a failed, partial or narrower AI pass says nothing about them.
+  const read = (path) => llm && !aiSawPart && (!triage?.paths?.length || triage.paths.includes(path));
+  const outdated = existingInline
+    .filter((c) => read(c.path) && !byKey.has(`${c.path}:${c.line}`) && !c.body.startsWith(OUTDATED))
+    .map((c) => ({ replaceId: c.id, body: `${OUTDATED}: the review of commit \`${String(commit).slice(0, 12)}\` no longer raises this here.` }));
 
   const docsOnlyInjection = injectionsOnlyInDocs(injections, files);
   const injectionLevel = !injections.length ? 'low' : docsOnlyInjection ? 'medium' : 'high';
@@ -281,5 +288,5 @@ export function planReview({ title, description, diffText, commit, llm, llmError
   lines.push('---');
   lines.push(`_First Responder only comments. It cannot merge, approve, decline or push, by design. AI: Forge LLMs (${model}). Reviewed commit \`${(commit || '').slice(0, 12)}\`._`);
 
-  return { risk, findings, injections, docsOnlyInjection, inline, summary: redact(lines.join('\n')) };
+  return { risk, findings, injections, docsOnlyInjection, inline, outdated, summary: redact(lines.join('\n')) };
 }

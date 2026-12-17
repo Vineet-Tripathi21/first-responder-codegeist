@@ -56,6 +56,14 @@ export async function runReview({ workspaceId, repoId, prId, force = false }) {
       console.error(`Inline comment on ${c.path}:${c.line} failed:`, e.message);
     }
   }
+  for (const c of plan.outdated) {
+    await live();
+    try {
+      await bitbucket.updateComment(workspaceId, repoId, prId, c.replaceId, c.body);
+    } catch (e) {
+      console.error(`Marking comment ${c.replaceId} outdated failed:`, e.message);
+    }
+  }
   await live();
   if (summaryComment) await bitbucket.updateComment(workspaceId, repoId, prId, summaryComment.id, plan.summary);
   else await bitbucket.postComment(workspaceId, repoId, prId, plan.summary);

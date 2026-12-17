@@ -5,7 +5,7 @@ import { assess, maxLevel } from '../src/risk.js';
 import { scan, wrapUntrusted } from '../src/injection.js';
 import { redact } from '../src/redact.js';
 import { extractJson, validateReview } from '../src/llm.js';
-import { planReview, maskForModel, toStoredResult, mergeVerdict, describeLlmError, AI_BUDGET_REACHED, SUMMARY_HEADING } from '../src/review.js';
+import { planReview, maskForModel, toStoredResult, mergeVerdict, describeLlmError, AI_BUDGET_REACHED, SUMMARY_HEADING, OUTDATED } from '../src/review.js';
 
 const FAKE_KEY = 'AKIA' + 'ABCDEFGHIJKLMNOP';
 
@@ -247,4 +247,22 @@ test('model setting and large-diff notes', async () => {
   assert.ok(part.summary.includes('(claude-sonnet-5-5)'));
   const cut = planReview({ title: 't', description: '', diffText: DIFF, commit: 'c', llm, diffCut: true });
   assert.ok(cut.summary.includes('only its first part was reviewed'));
+});
+
+test('a point the model moved to another line marks our old comment outdated, once', () => {
+  const at = (line) => ({ comments: [{ path: 'src/auth/login.js', line, severity: 'info', body: 'same point' }] });
+  const first = planReview({ title: 't', description: '', diffText: DIFF, commit: 'c1', llm: at(3) });
+  const posted = first.inline.map((c, i) => ({ ...c, id: 200 + i }));
+  const moved = planReview({ title: 't', description: '', diffText: DIFF, commit: 'c2', llm: at(4), existingInline: posted });
+  const old = posted.find((p) => p.path === 'src/auth/login.js' && p.line === 3);
+  assert.deepEqual(moved.outdated.map((o) => o.replaceId), [old.id]);
+  assert.ok(moved.outdated[0].body.startsWith(OUTDATED));
+  assert.equal(moved.outdated[0].body.includes('same point'), false);
+  // Rule comments still raised stay; an already-outdated comment is left alone.
+  const again = planReview({ title: 't', description: '', diffText: DIFF, commit: "c3", llm: at(4), existingInline: posted.map((p) => (p.id === old.id ? { ...p, body: moved.outdated[0].body } : p)) });
+  assert.equal(again.outdated.length, 0);
+  // No model answer, a partial view, or a file the model didn't pick this time: nothing is marked.
+  assert.equal(planReview({ title: 't', description: '', diffText: DIFF, commit: 'c2', llm: null, existingInline: posted }).outdated.length, 0);
+  assert.equal(planReview({ title: 't', description: '', diffText: DIFF, commit: 'c2', llm: at(4), aiSawPart: true, existingInline: posted }).outdated.length, 0);
+  assert.equal(planReview({ title: 't', description: '', diffText: DIFF, commit: 'c2', llm: at(4), triage: { paths: ['other.js'] }, existingInline: posted }).outdated.length, 0);
 });
