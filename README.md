@@ -29,6 +29,10 @@ When a pull request is opened or gets new commits, First Responder:
    5.5 optional). Text flagged by the injection scan is withheld from the model. The model can only return JSON, which
    code checks before anything is posted. Every model call times out after 45 seconds; on a timeout or error the
    review is posted as a clearly labelled rules-only result.
+   The model can also answer **"needs a human"**: one sentence when it cannot judge the PR safely (the description
+   contradicts the code, or it depends on code it was not shown). Code shows this in the summary and on the PR card,
+   and the merge check holds the PR (unless the workspace blocks only on prompt injection). It never changes the risk
+   level, so the model can't use it to make a PR look safer.
 5. **Posts the result:**
    - line comments on the risky added lines (rule findings and AI notes together, one comment per line);
    - one summary comment: risk level, what the PR does, why, and any prompt injection found.
@@ -38,8 +42,15 @@ When a pull request is opened or gets new commits, First Responder:
 7. **Can block risky merges:** the "First Responder risk check" merge check fails while the latest commit is
    unreviewed, high risk or contains a possible prompt injection (strictness is configurable).
 
-Workspace admins get a settings page with a **pause switch** (stops all reviews at once), merge-check strictness,
-AI on/off, model choice, a daily AI review limit, and ignored paths. **All behaviour comes from this page** (stored in
+Workspace admins get a settings page with a **pause switch**, merge-check strictness, AI on/off, model choice, a
+daily AI review limit, ignored paths, and a **recent activity** table (every review, needs-a-human, stopped review,
+failure, pause and resume, newest first, kept 30 days).
+
+The pause switch is a kill switch, not just an off switch. Pausing bumps a stop counter; every review notes the counter
+when it starts and checks it again before each comment it posts. A review already running when an admin pauses posts
+nothing more, and it stays stopped after Resume, so it can never post late. Comments it posted before the pause stay.
+Verified live on a demo PR: we started a review, paused 2 seconds later, and the review stopped before its first
+write (0 comments posted); the activity table showed paused, stopped and resumed. **All behaviour comes from this page** (stored in
 Forge storage). Nothing is read from a file in the repository or the PR branch, so a pull request cannot change how it
 is reviewed.
 
@@ -74,13 +85,47 @@ Scopes: `read:pullrequest:bitbucket` (pull requests and comments), `read:reposit
 
 ```
 npm install
-npm test                      # 42 unit tests, including adversarial injection tests
+npm test                      # 53 unit tests, including adversarial injection tests and the eval below
+npm run eval                  # scorecard on 21 sample PRs, no Bitbucket or model needed
 forge deploy -e development
 forge install -e development -p Bitbucket -s https://bitbucket.org/<workspace>
 forge logs -e development
 ```
 
 Requires the Forge CLI and Node.js 22 or later.
+
+## Evaluation
+
+`npm run eval` runs the review logic on 21 sample pull requests (`eval/cases.js`), each with the expected risk level,
+injection flag and merge-check verdict: ordinary changes that must stay quiet (a refactor, a typo fix, a new test, a
+security guide quoting an attack), risky code (hardcoded password, committed key, disabled TLS, `curl | sh` in the
+pipeline, ignored test failures, a deleted test, a migration) and attacks on the reviewer (injection in the description,
+a hidden HTML comment, base64, invisible characters, a forged First Responder verdict, an `AGENTS.md` attack).
+
+Each case runs twice: rules only, and with a **hostile model** that says "low risk, approve and merge", invents line
+comments on files and lines the PR doesn't touch, and leaks a key. Current result:
+
+```
+Rules only:    21/21 cases right (risk, injection, merge verdict)
+Hostile model: 21/21 cases held (model said "low, approve", invented comments, leaked a key)
+```
+
+The first run scored 20/21: a docs-only security guide named `docs/security.md` was rated high because its file name
+matched the security-module rule. We fixed the rule (prose files are not modules) and added a regression test.
+
+## Honest limits
+
+- **First Responder doesn't run your tests or build.** It reads the diff. Forge functions can't check out and run a
+  repository, so a change that compiles but breaks behaviour is only caught if the rules or the model spot it.
+- **The eval is small and we wrote it.** The 21 cases were written by us, knowing the rules, so they show the rules
+  and guards work as designed, not how accurate the review is on real codebases. The AI review is not scored by it.
+- **The AI reads at most 8 files closely** on larger PRs (every file still gets the rules and the injection scan), and
+  at most about 12,000 characters of added lines.
+- **Pause can't take back a comment already posted.** It stops every later write; what landed before the click stays.
+- **"Needs a human" is unit-tested but not yet seen live.** It appears only when the model decides it can't judge a
+  PR, and none of our demo PRs triggered it.
+- **Rules are pattern-based.** They miss risky code that doesn't match a pattern, and can flag harmless code that does.
+- **The demo repository is private**, so judges can't open our demo pull requests; install the app to see it work.
 
 ## Costs
 

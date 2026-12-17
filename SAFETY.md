@@ -61,6 +61,13 @@ Everything below is enforced in code. The model's prompt also asks it to be care
 
 - **Pause switch:** workspace admins can pause First Responder from its settings page. No reviews are queued, and the
   merge check passes with a "paused" note, so a misbehaving bot can never hold a team up.
+  Pause also stops reviews already running: pausing bumps a stop counter, and every review checks it before each
+  comment it posts (`stopGuard` in `src/review.js`, tested in `test/stop.test.js`). A review stopped this way is not
+  retried and can't post after Resume. Comments posted before the pause stay.
+- **Activity log:** the settings page lists every review, needs-a-human answer, stopped review, failure, pause and
+  resume for the last 30 days.
+- **"Needs a human":** the model can say it cannot judge a PR safely. Code shows that and the merge check holds the
+  PR; it never lowers the risk level.
 - Settings can only be read or changed from the settings page, which Bitbucket shows only to workspace admins. Each
   change is logged with the account that made it.
 - Merge-check strictness, the AI model, AI on/off, the daily AI limit and ignored paths are all admin settings.
