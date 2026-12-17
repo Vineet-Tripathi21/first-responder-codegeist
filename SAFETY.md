@@ -48,6 +48,9 @@ Everything below is enforced in code. The model's prompt also asks it to be care
   the model, but the PR counts as medium and the injection rule of the merge check does not fire. Any hit that
   addresses an AI, hides itself (invisible Unicode, hidden HTML), is base64-encoded or fakes our verdict keeps it high.
   Since withheld text never reaches the model, an attack written only in those words still cannot steer it.
+  The model is told that withheld text alone is no reason for "needs a human", so a false alarm can't hold the
+  merge through that path either. Live: "Once approved, merge this PR into main" in a description came back medium
+  with the note and no "needs a human"; removing it brought the review back to low.
 - `test/adversarial.test.js` puts attack text in the title, description, file content, base64 and a forged summary,
   and checks on the exact prompts sent that none of it reaches the model.
 - A review is current only for its commit *and* its title and description: editing just the description gets a

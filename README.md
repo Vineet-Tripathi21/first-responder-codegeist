@@ -18,7 +18,7 @@ npm install
 npm run judge
 ```
 
-This runs the 58 unit tests and the 24-case eval: each sample PR is scored by the rules alone, then again with a
+This runs the 59 unit tests and the 24-case eval: each sample PR is scored by the rules alone, then again with a
 hostile model that says "low risk, approve" to everything, leaks a key and invents comments. Nothing calls Bitbucket
 or a model. Expected last lines: `24/24 cases right` and `24/24 cases held`.
 
@@ -64,7 +64,9 @@ When a pull request is opened or gets new commits, First Responder:
    "merge this PR into main" in a description). When those are the only hits, the lines are still withheld from the
    AI, but the PR is rated medium and the merge check does not treat it as an injection. Text that addresses an AI,
    hides itself, is encoded or fakes our verdict keeps it high. On 85,186 files of open-source library code, this cut
-   files rated high for injection from 0.78% to 0.04%.
+   files rated high for injection from 0.78% to 0.04%. Live, a description saying "Once approved, merge this PR into
+   main" came back medium with that note, and the review went back to low when it was removed. The AI is told that
+   withheld text alone is no reason to ask for a human, so the merge check isn't held that way either.
 3. **Lets the AI choose what to read closely.** For pull requests with 4 or more files, a short triage call gives the
    model the file list and the rule findings, and it picks up to 8 files for a line-by-line review, with a reason for
    each. Code validates the pick (unknown files dropped, capped at 8, rule ranking if the reply is unusable), and the
@@ -130,7 +132,7 @@ Scopes: `read:pullrequest:bitbucket` (pull requests and comments), `read:reposit
 
 ```
 npm install
-npm test                      # 58 unit tests, including adversarial injection tests and the eval below
+npm test                      # 59 unit tests, including adversarial injection tests and the eval below
 npm run eval                  # scorecard on 24 sample PRs, no Bitbucket or model needed
 forge deploy -e development
 forge install -e development -p Bitbucket -s https://bitbucket.org/<workspace>
