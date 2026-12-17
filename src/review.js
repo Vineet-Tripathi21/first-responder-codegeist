@@ -119,6 +119,8 @@ export function toStoredResult(plan, { commit, llm, llmError, usage = {}, prUrl,
     // they still count as medium risk, which blocks when the workspace blocks on medium.
     injectionSources: plan.docsOnlyInjection ? [] : [...new Set(plan.injections.map((h) => h.source))].slice(0, 6),
     docsInjectionSources: plan.docsOnlyInjection ? [...new Set(plan.injections.map((h) => h.source))].slice(0, 6) : [],
+    // The model's "I can't judge this": shown on the card and held by the merge check.
+    needsHuman: llm?.needsHuman ? redact(llm.needsHuman) : '',
     lineComments: plan.inline.length,
     ai: llm ? 'ok' : llmError ? describeLlmError(llmError) : 'not needed',
     model,
@@ -171,6 +173,9 @@ export function mergeVerdict(stored, currentCommit, trigger = 'on-merge', settin
   }
   if (stored.injectionSources?.length) {
     return { success: false, message: `Possible prompt injection in ${stored.injectionSources.join(', ')}. A human should check it before merging.` };
+  }
+  if (stored.needsHuman && blockOn !== 'injection') {
+    return { success: false, message: `First Responder could not judge this PR and asked for a human: ${stored.needsHuman}` };
   }
   const blocksRisk = blockOn === 'medium' ? ['medium', 'high'] : blockOn === 'high' ? ['high'] : [];
   if (blocksRisk.includes(stored.risk)) {
@@ -226,6 +231,7 @@ export function planReview({ title, description, diffText, commit, llm, llmError
   lines.push(SUMMARY_HEADING, '');
   lines.push(`**Risk: ${RISK_BADGE[risk]}** · ${files.length} file(s) · +${plus} −${minus}`, '');
 
+  if (llm?.needsHuman) lines.push(`**🙋 Needs a human:** ${redact(llm.needsHuman)}`, '', '_The AI could not judge this PR safely, so it asks for a person instead of guessing. The merge check holds it unless the workspace blocks only on prompt injection._', '');
   if (llm?.summary) lines.push(`**What this PR does:** ${redact(llm.summary)}`, '');
   if (llm && triage?.paths?.length) {
     const picked = triage.paths.map((p) => `- ${quote(p, 120)}${triage.why?.[p] ? `: ${redact(triage.why[p]).replace(/[\r\n]+/g, ' ')}` : ''}`);

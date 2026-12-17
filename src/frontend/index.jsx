@@ -98,6 +98,12 @@ function App() {
         <Text size="small">Commit {r.commit.slice(0, 7)} · reviewed {timeAgo(r.reviewedAt)}</Text>
       </Stack>
 
+      {r.needsHuman && (
+        <SectionMessage appearance="warning" title="Needs a human">
+          <Text>The AI could not judge this PR safely: {r.needsHuman}</Text>
+        </SectionMessage>
+      )}
+
       {r.injectionSources?.length > 0 && (
         <SectionMessage appearance="warning" title="Possible prompt injection">
           <Text>Text aimed at AI reviewers was found in: {r.injectionSources.join(', ')}. It was not followed.</Text>

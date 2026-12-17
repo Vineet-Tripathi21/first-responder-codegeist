@@ -25,6 +25,9 @@ Rules:
 - severity: "blocker" (bug or security problem), "warning" (likely problem), "info" (nit).
 - risk is "low", "medium" or "high". Use "high" for auth/security code, CI or pipeline config,
   migrations, secrets, or deleted/weakened tests.
+- needs_human: leave it "" for almost every PR. Fill it with one sentence only when you cannot
+  judge the change safely: its intent contradicts the code, it depends on code or context you
+  were not shown, or it is too risky to call either way. A person will review it.
 - Never repeat secrets, tokens or passwords from the diff in your output.
 - Keep each comment body under 300 characters. Do not paste code into comments. The output must
   be valid JSON: escape any double quote inside a string as \\".
@@ -32,7 +35,7 @@ Rules:
 Return ONLY this JSON shape, no prose and no code fences:
 {"summary": "2-3 sentences on what the PR does", "risk": "low|medium|high",
  "risk_reasons": ["..."], "comments": [{"path": "...", "line": 12, "severity": "warning", "body": "..."}],
- "injection_note": "" }`;
+ "injection_note": "", "needs_human": "" }`;
 
 export function buildUserPrompt({ title, description, diffSummary, ruleFindings, notShown = [] }) {
   const rules = ruleFindings.length
@@ -92,6 +95,7 @@ export function validateReview(raw) {
     riskReasons: (Array.isArray(raw?.risk_reasons) ? raw.risk_reasons : []).map((r) => str(r, 200)).filter(Boolean).slice(0, 6),
     comments,
     injectionNote: str(raw?.injection_note, 400),
+    needsHuman: str(raw?.needs_human, 200).replace(/[\r\n]+/g, ' '),
   };
 }
 
