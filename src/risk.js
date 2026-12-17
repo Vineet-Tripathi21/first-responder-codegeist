@@ -29,6 +29,10 @@ const LINE_RULES = [
   [/\b(TODO|FIXME|XXX)\b/, 'low', 'unresolved TODO/FIXME'],
 ];
 
+// A guide called security.md or auth.md is documentation, not a security-sensitive module.
+const PROSE = /\.(md|markdown|txt|rst|adoc)$/i;
+const MODULE_ONLY = new Set(['security-sensitive module']);
+
 const TEST_PATH = /(^|\/)(tests?|__tests__|spec)\/|(^|\/)test_[^/]*\.py$|\.(test|spec)\.[jt]sx?$/;
 const ASSERTION = /^\s*(assert\b|expect\(|assert\.|self\.assert)/;
 
@@ -36,7 +40,7 @@ export function assess(files) {
   const out = [];
   for (const f of files) {
     for (const [rx, level, message] of PATH_RULES) {
-      if (rx.test(f.path)) out.push({ level, rule: 'path', path: f.path, line: null, message });
+      if (rx.test(f.path) && !(MODULE_ONLY.has(message) && PROSE.test(f.path))) out.push({ level, rule: 'path', path: f.path, line: null, message });
     }
     if (TEST_PATH.test(f.path)) {
       if (f.status === 'deleted') {

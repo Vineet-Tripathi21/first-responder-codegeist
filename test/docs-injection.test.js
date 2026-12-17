@@ -52,3 +52,14 @@ test('files that AI agents read as instructions are not treated as docs', () => 
   for (const p of ['README.md', 'docs/a/b.rst', 'CHANGELOG.txt']) assert.equal(isDocFile(p), true, p);
   assert.equal(review(fileDiff('AGENTS.md', ATTACK)).risk, 'high');
 });
+
+test('a doc named security.md or auth.md is not a security-sensitive module; code still is', async () => {
+  const { assess } = await import('../src/risk.js');
+  const file = (path) => ({ path, status: 'added', added: new Map([[1, 'text']]), removed: [] });
+  for (const p of ['docs/security.md', 'auth.md', 'docs/crypto_notes.txt']) {
+    assert.ok(!assess([file(p)]).some((f) => f.message === 'security-sensitive module'), p);
+  }
+  for (const p of ['src/security/session.js', 'auth.py', 'lib/crypto_utils.go']) {
+    assert.ok(assess([file(p)]).some((f) => f.message === 'security-sensitive module'), p);
+  }
+});
