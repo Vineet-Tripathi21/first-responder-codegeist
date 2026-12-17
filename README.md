@@ -162,10 +162,13 @@ matched the security-module rule. We fixed the rule (prose files are not modules
 - **The AI reads at most 8 files closely** on larger PRs (every file still gets the rules and the injection scan), and
   at most about 12,000 characters of added lines.
 - **Pause can't take back a comment already posted.** It stops every later write; what landed before the click stays.
-- **"Needs a human" is unit-tested but not yet seen live.** It appears only when the model decides it can't judge a
-  PR, and none of our demo PRs triggered it.
+- **"Needs a human" is the model's call.** Live, on the judge demo PRs it asked for a person when the title didn't
+  match the change ("speed up CI setup" with no speed-up in the pipeline) and when the description had been withheld as
+  an injection. Both were reasonable, but the model can also ask when a person isn't really needed; it holds the merge
+  check, never changes the risk level.
 - **Rules are pattern-based.** They miss risky code that doesn't match a pattern, and can flag harmless code that does.
-- **The demo repository is private**, so judges can't open our demo pull requests; install the app to see it work.
+- **The demo repository is private**, so judges can't open our demo pull requests; `demo/make-demo-prs.sh` recreates
+  three of them in your own workspace (see "For judges").
 
 ## Costs
 
