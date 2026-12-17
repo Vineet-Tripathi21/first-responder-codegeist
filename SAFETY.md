@@ -43,6 +43,11 @@ Everything below is enforced in code. The model's prompt also asks it to be care
   strictness). Hits in the title or description, any code/CI/config change, or files that agents read as
   instructions (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.github/`) keep it high. The lines stay withheld from the
   model either way.
+- A second exception: some patterns also match ordinary code and PR text (shell commands such as `rm -rf build`,
+  config such as `admin: true`, "merge this PR into main"). When only those match, the lines are still withheld from
+  the model, but the PR counts as medium and the injection rule of the merge check does not fire. Any hit that
+  addresses an AI, hides itself (invisible Unicode, hidden HTML), is base64-encoded or fakes our verdict keeps it high.
+  Since withheld text never reaches the model, an attack written only in those words still cannot steer it.
 - `test/adversarial.test.js` puts attack text in the title, description, file content, base64 and a forged summary,
   and checks on the exact prompts sent that none of it reaches the model.
 - A review is current only for its commit *and* its title and description: editing just the description gets a
