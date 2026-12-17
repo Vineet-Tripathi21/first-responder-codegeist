@@ -17,6 +17,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "eval": "node eval/run.js"
+    "eval": "node eval/run.js",
+    "judge": "node --test && node eval/run.js"
   }
 }
