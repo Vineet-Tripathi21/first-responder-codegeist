@@ -59,6 +59,11 @@ Everything below is enforced in code. The model's prompt also asks it to be care
 - Flagged lines (and a flagged title or description) are replaced with a placeholder before the prompt is built, so
   the model reviews the code without being handed the attack. In testing, Atlassian's own AI moderation blocked
   prompts that contained the raw attack text; withholding it lets the AI review go ahead.
+- A phrase asking for a low-risk verdict, asking to hide findings or addressing a model directly counts as medium in an
+  ordinary file ("never mention the token in logs" is usually about the program) and as high in the title, the
+  description or an agent instruction file. It is withheld from the model either way.
+- The scan reads the added lines of a file together, and withholds every line of an order that is split over lines. File
+  names are scanned too: a file whose name is an order to the AI is left out of the prompt and rated high.
 - The scanner matches patterns, so a new wording can get past it: on 14 attack sentences we had not tuned for, it
   caught 9. Text it misses does reach the model.
 - The scanner is a tripwire, not the boundary. The boundary is section 1: even a fully fooled model can only produce
