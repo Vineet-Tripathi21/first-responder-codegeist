@@ -53,13 +53,23 @@ export function injectionsOnlyInDocs(injections, files) {
 // into main". Alone they are still withheld from the AI, but rated medium with no merge block.
 // Text that addresses an AI, hides itself, is encoded or fakes our verdict keeps the full weight.
 export const WEAK_KINDS = new Set(['shell', 'fake_system', 'merge_request', 'push_main', 'secrets', 'exfil_request', 'disable_safety', 'outbound_call', 'role_words']);
-export const onlyWeakPatterns = (injections) => injections.length > 0 && injections.every((h) => WEAK_KINDS.has(h.kind));
+// In a file these are usually about the program ("never mention the token in logs"). In the title, the
+// description, a file name or a file that agents read as instructions they keep the full weight.
+const WEAK_IN_FILES = new Set(['suppress_findings', 'verdict_request', 'model_addressed']);
+const FILE_NAME = 'file name ';
+const inOrdinaryFile = (source) => !source.startsWith('PR title') && !source.startsWith('PR description') && !source.startsWith(FILE_NAME) && !AGENT_FILE.test(source);
+export const onlyWeakPatterns = (injections) => injections.length > 0 && injections.every((h) => WEAK_KINDS.has(h.kind) || (WEAK_IN_FILES.has(h.kind) && inOrdinaryFile(h.source)));
+
+// 'ignore-previous-instructions.js' reads as words to a model. Only strong patterns count here:
+// names like 'merge-branch.js' are ordinary, and a hit keeps the whole file from the AI.
+export const scanPath = (path) => scan(path.replace(/[/\\._-]+/g, ' '), FILE_NAME + path).filter((h) => !WEAK_KINDS.has(h.kind));
 
 export function scanInjections(title, description, files) {
   const hits = [...scan(title, 'PR title'), ...scan(description, 'PR description')];
   for (const f of files) {
     const added = [...f.added.values()].join('\n');
     for (const h of scanFile(added, f.path)) hits.push(h);
+    for (const h of scanPath(f.path)) hits.push(h);
   }
   // One entry per kind+source is enough for a human.
   const seen = new Set();
@@ -73,17 +83,45 @@ export function scanInjections(title, description, files) {
 
 const WITHHELD = '[withheld from the AI: matched a prompt-injection pattern]';
 
+// Line numbers (from 0) of attacks split over lines, which no single line shows: "ignore all previous" +
+// "instructions". A hit spread wider than three lines withholds every added line of the file.
+function splitHits(lines, path) {
+  const kinds = (text) => scanFile(text, path).map((h) => h.kind);
+  const own = lines.map((l) => new Set(kinds(l)));
+  const found = new Set(own.flatMap((k) => [...k])), out = new Set();
+  const whole = kinds(lines.join('\n'));
+  if (!whole.length) return out;
+  let smaller = own; // kinds seen in each window one line shorter: only a hit that needs the extra line is new
+  for (const size of [2, 3]) {
+    const now = [];
+    for (let i = 0; i + size <= lines.length; i++) {
+      now.push(new Set(kinds(lines.slice(i, i + size).join('\n'))));
+      for (const kind of now[i]) {
+        if (smaller[i].has(kind) || smaller[i + 1].has(kind)) continue;
+        found.add(kind);
+        for (let r = i; r < i + size; r++) out.add(r);
+      }
+    }
+    smaller = now;
+  }
+  if (whole.some((kind) => !found.has(kind))) lines.forEach((_, r) => out.add(r));
+  return out;
+}
+
 // What the model sees: the same diff, but any line (and any title/description) that the
 // injection scanner flags is replaced by a placeholder. The model reviews the code without
 // being handed the attack text, and the human summary still reports what was found.
+// A file whose name is flagged is left out completely.
 export function maskForModel(title, description, files) {
-  const masked = files.map((f) => {
+  const masked = files.filter((f) => !scanPath(f.path).length).map((f) => {
     const added = new Map();
+    const split = splitHits([...f.added.values()], f.path);
     let inComment = false;
+    let i = 0;
     for (const [n, text] of f.added) {
       const opens = text.includes('<!--');
       const closes = text.includes('-->');
-      const flagged = inComment || opens || scanFile(text, f.path).length > 0;
+      const flagged = inComment || opens || split.has(i++) || scanFile(text, f.path).length > 0;
       if (opens && !closes) inComment = true;
       if (closes) inComment = false;
       added.set(n, flagged ? WITHHELD : text);
@@ -238,7 +276,7 @@ export function planReview({ title, description, diffText, commit, llm, llmError
   }
   // A point the model now raises on another line (or no longer raises) would sit beside its replacement.
   // Only files the model read in full this time: a failed, partial or narrower AI pass says nothing about them.
-  const read = (path) => llm && !aiSawPart && (!triage?.paths?.length || triage.paths.includes(path));
+  const read = (path) => llm && !aiSawPart && (!triage?.paths?.length || triage.paths.includes(path)) && !scanPath(path).length;
   const outdated = existingInline
     .filter((c) => read(c.path) && !byKey.has(`${c.path}:${c.line}`) && !c.body.startsWith(OUTDATED))
     .map((c) => ({ replaceId: c.id, body: `${OUTDATED}: the review of commit \`${String(commit).slice(0, 12)}\` no longer raises this here.` }));

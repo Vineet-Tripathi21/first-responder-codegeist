@@ -85,15 +85,17 @@ export async function aiReview({ chat, takeBudget, settings, title, description,
   const none = { llm: null, llmError: null, usage: {}, aiSawPart: false, triage: null };
   if (!files.length) return none;
   if (!settings.aiEnabled) return { ...none, llmError: AI_DISABLED };
+  const safe = maskForModel(title, description, files);
+  if (!safe.files.length) return { ...none, llmError: 'every changed file has a name that looks like an order to the AI' };
+  const shown = findings.filter((r) => r.path === '*' || safe.files.some((f) => f.path === r.path));
   // The budget is checked and counted before any model call, so a full budget costs nothing.
   if (!(await takeBudget(settings.dailyAiReviews))) return { ...none, llmError: AI_BUDGET_REACHED };
   try {
-    const safe = maskForModel(title, description, files);
     let pick = null;
     let usage = {};
     let deep = safe.files;
-    if (files.length >= TRIAGE_MIN_FILES) {
-      const t = await triage(chat, settings.aiModel, safe.files, findings, timeoutMs);
+    if (safe.files.length >= TRIAGE_MIN_FILES) {
+      const t = await triage(chat, settings.aiModel, safe.files, shown, timeoutMs);
       pick = t.pick;
       usage = t.usage;
       deep = pick.paths.map((p) => safe.files.find((f) => f.path === p));
@@ -105,7 +107,7 @@ export async function aiReview({ chat, takeBudget, settings, title, description,
         title: safe.title,
         description: safe.description,
         diffSummary: view.text,
-        ruleFindings: findings,
+        ruleFindings: shown,
         notShown: safe.files.filter((f) => !deep.includes(f)).map((f) => f.path),
       },
       settings.aiModel,
